@@ -1,0 +1,11 @@
+{
+  "name": "SegurosFly TV",
+  "description": "SegurosFly TV: Emisión en vivo de asistencia en viaje internacional, cobertura en +190 países, planes Smart, Plus y Max y promociones exclusivas.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

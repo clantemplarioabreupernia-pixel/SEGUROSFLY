@@ -1,0 +1,23 @@
+CARPETA MULTIMEDIA OFICIAL — SEGUROSFLY TV
+==========================================
+
+Para empacar tus 5 videos de viajes sin derechos de autor dentro del paquete final:
+
+1. Copia los 5 archivos .mp4 en esta misma carpeta (/public/media-segurosfly/)
+   con estos nombres exactos:
+
+   - viaje-1.mp4
+   - viaje-2.mp4
+   - viaje-3.mp4
+   - viaje-4.mp4
+   - viaje-5.mp4
+
+2. (Opcional) Si descargas la imagen oficial de portada de tu web:
+   https://segurosfly.com/images/og-segurosfly.jpg
+   guárdala aquí mismo como:
+
+   - portada-master.jpg
+
+El sistema reproduce los 5 videos en bucle continuo dentro de la pantalla Verde (PVW)
+al abrir la consola, y mantiene la Carátula Oficial de SegurosFly en el Master (PGM)
+hasta que el operador pulse "AL AIRE".

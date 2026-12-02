@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+:root {
+  --sf-navy: #123550;
+  --sf-navy-deep: #0b2236;
+  --sf-gold: #f8b133;
+  --sf-gold-hover: #e5a12e;
+  --sf-bg: #f4f7fb;
+  --sf-surface: #ffffff;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  background-color: var(--sf-bg);
+  color: var(--sf-navy);
+  font-family: 'Nunito Sans', 'Exo 2', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: rgba(18, 53, 80, 0.12);
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(248, 177, 51, 0.75);
+  border-radius: 9999px;
+}
+
+@keyframes marquee {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-marquee {
+  display: inline-flex;
+  animation: marquee 32s linear infinite;
+}
