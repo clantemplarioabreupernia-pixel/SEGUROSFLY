@@ -153,10 +153,10 @@ export default function App() {
     return 'segurosfly-tv-live';
   });
 
-  // Master Video Switcher state: Master boots on SegurosFly Startup Cover while PVW rolls 5-video travel loop
-  const [isStartupCover, setIsStartupCover] = useState<boolean>(true);
-  const [pgmSourceId, setPgmSourceId] = useState<SourceId>('cam1');
-  const [pvwSourceId, setPvwSourceId] = useState<SourceId>('external');
+  // Master Video Switcher state: Red Review Screen (PGM) boots directly on 5-video continuous travel loop; Carátula toggles SegurosFly cover on demand
+  const [isStartupCover, setIsStartupCover] = useState<boolean>(false);
+  const [pgmSourceId, setPgmSourceId] = useState<SourceId>('external');
+  const [pvwSourceId, setPvwSourceId] = useState<SourceId>('cam1');
   const [pipSourceId, setPipSourceId] = useState<SourceId>('cam2');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('full');
   const [activeTravelSlotIndex, setActiveTravelSlotIndex] = useState<number>(0);
@@ -289,8 +289,8 @@ export default function App() {
     { id: 'master', label: 'MASTER MIXER // SALA PGM', volume: 1.0, muted: false, solo: false },
   ]);
 
-  // Audio Monitor selector (Preview vs Program vs Solo Source)
-  const [audioMonitorSource, setAudioMonitorSource] = useState<'pgm' | 'pvw' | SourceId>('pvw');
+  // Audio Monitor selector (Red Review Screen PGM vs Cue vs Solo Source)
+  const [audioMonitorSource, setAudioMonitorSource] = useState<'pgm' | 'pvw' | SourceId>('pgm');
 
   // Diagnostic panel & Modals state
   const [isDiagnosticOpen, setIsDiagnosticOpen] = useState(false);
@@ -1521,7 +1521,7 @@ export default function App() {
                 Audio silenciado por el navegador:
               </span>
               <span className="hidden sm:inline text-white/90 font-medium">
-                Haz clic para escuchar la previa y la emisión en vivo.
+                Haz clic para escuchar la pantalla roja de revisión y la emisión en vivo.
               </span>
               <button
                 onClick={handleToggleAudioUnmute}

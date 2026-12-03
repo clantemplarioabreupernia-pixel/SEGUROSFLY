@@ -6,10 +6,8 @@ import {
   Trash2,
   ArrowUp,
   ArrowDown,
-  Play,
   CheckCircle2,
   Plus,
-  X,
   Copy,
   Radio,
   RefreshCw,
@@ -78,9 +76,6 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
   const [cascadeStartTime, setCascadeStartTime] = useState<string>('06:00');
   const [clockTimeStr, setClockTimeStr] = useState<string>('');
   const [clockSecondsStr, setClockSecondsStr] = useState<string>('');
-
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewTitle, setPreviewTitle] = useState<string>('');
 
   const singleFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -855,20 +850,6 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
 
                           <button
                             type="button"
-                            onClick={() => {
-                              if (video.objectUrl) {
-                                setPreviewUrl(video.objectUrl);
-                                setPreviewTitle(video.title);
-                              }
-                            }}
-                            className="p-2 bg-[#123550] hover:bg-[#1a496d] text-[#F8B133] border border-[#35648c] rounded-xl transition-all cursor-pointer"
-                            title="Previsualizar video"
-                          >
-                            <Play className="w-4 h-4 fill-current" />
-                          </button>
-
-                          <button
-                            type="button"
                             onClick={() => handleDeleteVideo(video.id)}
                             className="p-2 text-red-300 hover:text-white hover:bg-red-600 bg-[#123550] border border-[#35648c] rounded-xl transition-all cursor-pointer"
                             title="Eliminar de la parrilla"
@@ -882,33 +863,6 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
                 })}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {/* 6. PREVIEW VIDEO MODAL */}
-      {previewUrl && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
-          <div className="bg-[#123550] border-2 border-[#F8B133] rounded-2xl max-w-2xl w-full p-5 space-y-4">
-            <div className="flex items-center justify-between text-white border-b border-[#2a547a] pb-3">
-              <span className="font-extrabold text-base truncate">
-                Previsualización: {previewTitle}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreviewUrl(null)}
-                className="p-2 hover:bg-[#0b2236] rounded-xl text-white border border-[#35648c] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <video
-              src={previewUrl}
-              controls
-              autoPlay
-              preload="metadata"
-              className="w-full max-h-[60vh] bg-black rounded-xl"
-            />
           </div>
         </div>
       )}

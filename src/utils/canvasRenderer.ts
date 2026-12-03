@@ -900,7 +900,7 @@ function drawSegurosFlyStartupCover(
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `800 ${Math.round(16 * s)}px sans-serif`;
   ctx.fillText(
-    coverSubtitle || 'CARÁTULA OFICIAL DE INICIO • PREVIA VERDE LISTA • PULSA AL AIRE PARA TRANSMITIR',
+    coverSubtitle || 'CARÁTULA OFICIAL SEGUROSFLY TV • PANTALLA ROJA DE REVISIÓN LISTA',
     70 * s,
     footerY + footerH / 2 + 6 * s
   );

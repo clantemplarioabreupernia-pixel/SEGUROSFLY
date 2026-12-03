@@ -1,5 +1,5 @@
 import React, { useRef, useEffect } from 'react';
-import { Volume2, Headphones, ExternalLink, Scissors, Smartphone, Shield, Radio, Repeat, SkipForward } from 'lucide-react';
+import { Volume2, ExternalLink, Scissors, Smartphone, Shield, Radio, Repeat, SkipForward } from 'lucide-react';
 import { SourceId, LayoutMode, LowerThirdConfig } from '../types';
 import { renderProgramCanvas, spawnSegurosFlyParticles, ActiveTravelSlotInfo } from '../utils/canvasRenderer';
 import { DEFAULT_TRAVEL_PLAYLIST } from '../data/defaultTravelPlaylist';
@@ -48,14 +48,14 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
   onSelectTravelLoopSlot,
   audioMonitorSource = 'pgm',
   onSelectAudioMonitorSource,
-  isAudioUnmuted = true,
+  isAudioUnmuted = false,
+  onToggleAudioUnmute,
   onExecuteCut,
   onOpenViewerModal,
   viewerCount = 0,
   onPgmCanvasMount,
 }) => {
   const pgmCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pvwCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     onPgmCanvasMount?.(pgmCanvasRef.current);
@@ -90,28 +90,6 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
         }
       }
 
-      if (pvwCanvasRef.current) {
-        const ctx = pvwCanvasRef.current.getContext('2d');
-        if (ctx) {
-          renderProgramCanvas({
-            canvas: pvwCanvasRef.current,
-            ctx,
-            pgmSourceId: pvwSourceId,
-            pvwSourceId,
-            layoutMode,
-            pipSourceId,
-            sourcesMap,
-            lowerThird,
-            tickerText,
-            tickerOffset,
-            showBugLogo,
-            stationName: 'PREVIEW',
-            isStartupCover: false,
-            activeTravelSlot,
-          });
-        }
-      }
-
       animId = requestAnimationFrame(renderLoop);
     };
 
@@ -131,11 +109,20 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
     activeTravelSlot,
   ]);
 
+  const handlePgmAudioClick = () => {
+    onSelectAudioMonitorSource?.('pgm');
+    if (!isAudioUnmuted) {
+      onToggleAudioUnmute?.();
+    } else if (audioMonitorSource === 'pgm') {
+      onToggleAudioUnmute?.();
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-3 select-none w-full max-w-[640px] mx-auto">
-      {/* 1. PGM (MASTER AL AIRE) */}
-      <div className="flex flex-col bg-[#123550] border-2 border-[#F8B133] rounded-2xl p-2.5 sm:p-3 shadow-xl relative">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0b2236] px-3 py-2 mb-2 rounded-xl border border-[#2a547a]">
+    <div className="flex flex-col gap-3 select-none w-full max-w-[720px] mx-auto">
+      {/* PANTALLA ROJA DE REVISIÓN / MASTER PGM AL AIRE */}
+      <div className="flex flex-col bg-[#123550] border-2 border-red-500 rounded-2xl p-3 sm:p-3.5 shadow-2xl relative">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0b2236] px-3 py-2.5 mb-2.5 rounded-xl border border-red-500/40">
           <div className="inline-flex items-center gap-2">
             <span
               className={`w-2.5 h-2.5 rounded-full ${
@@ -143,7 +130,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
               }`}
             />
             <span className="text-white font-extrabold text-[13px] sm:text-sm tracking-wide uppercase">
-              {isStartupCover ? 'PGM · Carátula Inicio' : 'PGM · Al Aire'}
+              {isStartupCover ? 'PGM · Carátula Inicio' : 'Pantalla Roja · Revisión PGM'}
             </span>
           </div>
 
@@ -157,7 +144,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
                     ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A] font-extrabold'
                     : 'bg-[#123550] text-white border-[#35648c] hover:bg-[#1a496d]'
                 }`}
-                title="Mostrar u ocultar Carátula Oficial SegurosFly en el Master (Inicio / Actualización)"
+                title="Mostrar u ocultar Carátula Oficial SegurosFly en la Pantalla Roja"
               >
                 <Shield className="w-3.5 h-3.5" />
                 <span>{isStartupCover ? 'Portada ON' : 'Carátula'}</span>
@@ -194,32 +181,35 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
               <span>Señal TV</span>
             </button>
 
-            {onSelectAudioMonitorSource && (
-              <button
-                type="button"
-                onClick={() => onSelectAudioMonitorSource('pgm')}
-                className={`px-2.5 py-1.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 transition-all border cursor-pointer ${
-                  audioMonitorSource === 'pgm' && isAudioUnmuted
-                    ? 'bg-[#F8B133] text-[#123550] border-[#F8B133] font-extrabold shadow-sm'
-                    : 'bg-[#123550] text-white border-[#35648c] hover:bg-[#1a496d]'
-                }`}
-                title="Escuchar audio de la señal al aire"
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>{audioMonitorSource === 'pgm' && isAudioUnmuted ? 'Audio ON' : 'Audio'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handlePgmAudioClick}
+              className={`px-2.5 py-1.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 transition-all border cursor-pointer ${
+                audioMonitorSource === 'pgm' && isAudioUnmuted
+                  ? 'bg-[#F8B133] text-[#123550] border-[#F8B133] font-extrabold shadow-sm'
+                  : 'bg-[#123550] text-white border-[#35648c] hover:bg-[#1a496d]'
+              }`}
+              title="Escuchar o silenciar audio de la Pantalla Roja"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>{audioMonitorSource === 'pgm' && isAudioUnmuted ? 'Audio ON' : 'Audio'}</span>
+            </button>
 
             <span
               className={`font-extrabold text-[13px] px-2.5 py-1 rounded-xl ${
                 isStartupCover ? 'bg-[#F8B133] text-[#123550]' : 'bg-red-600 text-white'
               }`}
             >
-              {isStartupCover ? 'LISTO' : 'ON AIR'}
+              {isStartupCover
+                ? 'PORTADA'
+                : pgmSourceId === 'external' && activeTravelSlot
+                ? `EN VIVO ${activeTravelSlot.index}/${activeTravelSlot.total}`
+                : 'ON AIR'}
             </span>
           </div>
         </div>
 
+        {/* 16:9 Monitor Canvas */}
         <div
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
@@ -227,7 +217,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
             const clickY = ((e.clientY - rect.top) / rect.height) * 1080;
             spawnSegurosFlyParticles(8, clickX, clickY);
           }}
-          className="relative aspect-video w-full max-h-[36vh] bg-[#071624] rounded-xl overflow-hidden border border-[#2a547a] cursor-pointer group shadow-inner mx-auto"
+          className="relative aspect-video w-full max-h-[54vh] bg-[#071624] rounded-xl overflow-hidden border border-red-500/40 cursor-pointer group shadow-inner mx-auto"
           title="Haz clic sobre la pantalla para emitir reacciones al aire"
         >
           <canvas
@@ -241,53 +231,8 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
             Clic para emitir reacción al aire
           </div>
         </div>
-      </div>
 
-      {/* 2. PVW (PREVIA VERDE - PARRILLA EN BUCLE) */}
-      <div className="flex flex-col bg-[#123550] border-2 border-emerald-500 rounded-2xl p-2.5 sm:p-3 shadow-xl relative">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0b2236] px-3 py-2 mb-2 rounded-xl border border-[#2a547a]">
-          <div className="inline-flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-emerald-300 font-extrabold text-[13px] sm:text-sm tracking-wide uppercase">
-              PVW · Previa Continua
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {onSelectAudioMonitorSource && (
-              <button
-                type="button"
-                onClick={() => onSelectAudioMonitorSource('pvw')}
-                className={`px-2.5 py-1.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 transition-all border cursor-pointer ${
-                  audioMonitorSource === 'pvw' && isAudioUnmuted
-                    ? 'bg-emerald-600 text-white border-emerald-400 shadow-sm'
-                    : 'bg-[#123550] text-white border-[#35648c] hover:bg-[#1a496d]'
-                }`}
-                title="Escuchar audio de la señal en Previa"
-              >
-                <Headphones className="w-3.5 h-3.5" />
-                <span>Audífonos</span>
-              </button>
-            )}
-
-            <span className="text-white text-[13px] font-bold bg-[#123550] px-2.5 py-1 rounded-xl border border-[#35648c]">
-              {(pvwSourceId === 'external' || pgmSourceId === 'external') && activeTravelSlot
-                ? `Bucle ${activeTravelSlot.index}/${activeTravelSlot.total}`
-                : `Canal: ${pvwSourceId.toUpperCase()}`}
-            </span>
-          </div>
-        </div>
-
-        <div className="relative aspect-video w-full max-h-[36vh] bg-[#071624] rounded-xl overflow-hidden border border-[#2a547a] shadow-inner mx-auto">
-          <canvas
-            ref={pvwCanvasRef}
-            width={1280}
-            height={720}
-            className="w-full h-full object-contain bg-[#071624]"
-          />
-        </div>
-
-        {/* 5-Video Continuous Loop Strip */}
+        {/* 5-Video Continuous Loop Strip inside Red Review Screen */}
         <div className="mt-2.5 bg-[#0b2236] border border-[#2a547a] rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {onTogglePlayoutMode && (
@@ -296,12 +241,15 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
                 onClick={onTogglePlayoutMode}
                 className={`px-2.5 py-1.5 rounded-xl text-[13px] font-extrabold inline-flex items-center gap-1.5 border cursor-pointer transition-all shrink-0 ${
                   playoutMode === 'loop'
-                    ? 'bg-emerald-600 text-white border-emerald-400'
+                    ? 'bg-red-600 text-white border-red-400'
                     : 'bg-[#123550] text-slate-200 border-[#35648c]'
                 }`}
-                title="Activar o pausar bucle automático 1 → 5"
+                title="Activar o pausar bucle automático 1 → 5 en Pantalla Roja"
               >
-                <Repeat className={`w-3.5 h-3.5 ${playoutMode === 'loop' ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
+                <Repeat
+                  className={`w-3.5 h-3.5 ${playoutMode === 'loop' ? 'animate-spin' : ''}`}
+                  style={{ animationDuration: '6s' }}
+                />
                 <span>{playoutMode === 'loop' ? 'Bucle 1→5 ON' : 'Bucle Pausado'}</span>
               </button>
             )}
@@ -314,18 +262,18 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
 
           <div className="flex items-center gap-1.5">
             {DEFAULT_TRAVEL_PLAYLIST.map((slot, idx) => {
-              const isCurrent = activeTravelSlot?.index === slot.index;
+              const isCurrent = pgmSourceId === 'external' && !isStartupCover && activeTravelSlot?.index === slot.index;
               return (
                 <button
                   key={slot.id}
                   type="button"
-                  onClick={() => onSelectTravelLoopSlot?.(idx, false)}
+                  onClick={() => onSelectTravelLoopSlot?.(idx, true)}
                   className={`w-8 h-8 rounded-xl text-[13px] font-extrabold border transition-all cursor-pointer ${
                     isCurrent
                       ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A] shadow-sm scale-105'
                       : 'bg-[#123550] text-white border-[#35648c] hover:border-[#F8B133]'
                   }`}
-                  title={`Reproducir ${slot.fileName}: ${slot.title}`}
+                  title={`Revisar y emitir ${slot.fileName}: ${slot.title}`}
                 >
                   {slot.index}
                 </button>
@@ -334,9 +282,9 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
             {onSelectTravelLoopSlot && activeTravelSlot && (
               <button
                 type="button"
-                onClick={() => onSelectTravelLoopSlot(activeTravelSlot.index % DEFAULT_TRAVEL_PLAYLIST.length, !isStartupCover && pgmSourceId === 'external')}
+                onClick={() => onSelectTravelLoopSlot(activeTravelSlot.index % DEFAULT_TRAVEL_PLAYLIST.length, true)}
                 className="px-2.5 py-1.5 rounded-xl bg-[#123550] hover:bg-[#1a496d] text-[#F8B133] border border-[#35648c] text-[13px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                title="Saltar al siguiente video del bucle"
+                title="Saltar al siguiente video del bucle en Pantalla Roja"
               >
                 <SkipForward className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Sig.</span>
@@ -346,26 +294,31 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
         </div>
       </div>
 
-      {/* Quick Cut / Go Live Bar */}
-      {onExecuteCut && (
+      {/* Action Button when Startup Cover is active or another PVW source is queued */}
+      {onExecuteCut && isStartupCover && (
+        <button
+          type="button"
+          onClick={() => onSelectTravelLoopSlot?.(activeTravelSlot ? activeTravelSlot.index - 1 : 0, true)}
+          className="w-full font-extrabold py-3.5 px-4 rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-lg border transition-all active:scale-95 uppercase tracking-wide cursor-pointer bg-red-600 hover:bg-red-500 text-white border-red-400"
+          title="Quitar portada y lanzar el bucle 1→5 en la Pantalla Roja"
+        >
+          <Radio className="w-5 h-5 shrink-0 animate-pulse" />
+          <span>LANZAR BUCLE 1→5 EN PANTALLA ROJA (AL AIRE)</span>
+        </button>
+      )}
+
+      {onExecuteCut && !isStartupCover && pvwSourceId !== pgmSourceId && (
         <button
           type="button"
           onClick={onExecuteCut}
-          className={`w-full font-extrabold py-3.5 px-4 rounded-xl text-sm inline-flex items-center justify-center gap-2 shadow-lg border transition-all active:scale-95 uppercase tracking-wide cursor-pointer ${
-            isStartupCover
-              ? 'bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] border-[#FFE08A]'
-              : 'bg-red-600 hover:bg-red-500 text-white border-red-400'
-          }`}
-          title="Conmutar Previa Verde directamente al Master Al Aire"
+          className="w-full font-extrabold py-3 px-4 rounded-xl text-[13px] sm:text-sm inline-flex items-center justify-center gap-2 shadow-lg border transition-all active:scale-95 uppercase tracking-wide cursor-pointer bg-[#123550] hover:bg-red-600 text-white border-red-500/70"
+          title="Conmutar la señal en cola de la matriz directamente a la Pantalla Roja"
         >
-          {isStartupCover ? <Radio className="w-5 h-5 shrink-0 animate-pulse" /> : <Scissors className="w-4 h-4 shrink-0" />}
-          <span>
-            {isStartupCover
-              ? 'SACAR AL AIRE DESDE PREVIA VERDE (AL AIRE)'
-              : 'Corte Rápido (CUT Directo a PGM)'}
-          </span>
+          <Scissors className="w-4 h-4 shrink-0 text-[#F8B133]" />
+          <span>Pasar {pvwSourceId.toUpperCase()} a Pantalla Roja (CUT)</span>
         </button>
       )}
     </div>
   );
 };
+
