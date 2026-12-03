@@ -12,12 +12,9 @@ import {
   Radio,
   RefreshCw,
   Repeat,
+  Eye,
 } from 'lucide-react';
 import { ScheduleItem, PlayoutMode } from '../types';
-import {
-  DEFAULT_TRAVEL_PLAYLIST,
-  buildDefaultTravelScheduleItems,
-} from '../data/defaultTravelPlaylist';
 import {
   StoredLocalVideo,
   getAllStoredVideos,
@@ -30,12 +27,12 @@ import {
 interface UnifiedBroadcastScheduleManagerProps {
   onScheduleUpdated: (items: ScheduleItem[]) => void;
   onPlayDirectVideo?: (url: string, title: string, sponsor?: string, category?: string, itemId?: string) => void;
+  onCuePreviewVideo?: (url: string, title: string, sponsor?: string, category?: string, itemId?: string) => void;
   currentlyPlayingVideoId?: string | null;
-  activeLoopSlotId?: string | null;
-  onStartFullLoopOnAir?: () => void;
+  cuedPreviewVideoId?: string | null;
   currentProgramTitle?: string;
   currentSponsor?: string;
-  playoutMode?: PlayoutMode | 'loop';
+  playoutMode?: PlayoutMode;
   onTogglePlayoutMode?: () => void;
 }
 
@@ -58,10 +55,10 @@ const CATEGORY_OPTIONS: Array<{
 export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleManagerProps> = ({
   onScheduleUpdated,
   onPlayDirectVideo,
+  onCuePreviewVideo,
   currentlyPlayingVideoId,
-  activeLoopSlotId,
-  onStartFullLoopOnAir,
-  playoutMode = 'loop',
+  cuedPreviewVideoId,
+  playoutMode = 'manual',
   onTogglePlayoutMode,
 }) => {
   const [allVideos, setAllVideos] = useState<StoredLocalVideo[]>([]);
@@ -113,7 +110,7 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
 
   const syncToSchedule = (videos: StoredLocalVideo[]) => {
     if (videos.length === 0) {
-      onScheduleUpdated(buildDefaultTravelScheduleItems());
+      onScheduleUpdated([]);
       return;
     }
 
@@ -422,7 +419,7 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
   }, [allVideos, totalDaysCount]);
 
   return (
-    <div className="bg-[#123550] border-2 border-[#254e73] rounded-2xl p-4 sm:p-6 text-left shadow-xl space-y-5">
+    <div id="videoteca-maestra" className="bg-[#123550] border-2 border-[#254e73] rounded-2xl p-4 sm:p-6 text-left shadow-xl space-y-5">
       {/* 1. MASTER HEADER */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#2a547a]">
         <div className="flex items-center gap-3.5">
@@ -461,14 +458,14 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
               type="button"
               onClick={onTogglePlayoutMode}
               className={`px-3.5 py-2 rounded-xl border text-[13px] sm:text-sm font-extrabold inline-flex items-center gap-2 transition-all cursor-pointer ${
-                playoutMode === 'loop'
+                playoutMode === 'autopilot'
                   ? 'bg-emerald-600 text-white border-emerald-400'
                   : 'bg-[#0b2236] text-white border-[#35648c]'
               }`}
-              title="Cambiar entre Emisión Continua en Bucle o Control Manual"
+              title="Cambiar entre Piloto Automático por Horario o Control Manual"
             >
               <Repeat className="w-4 h-4 shrink-0" />
-              <span>{playoutMode === 'loop' ? 'Bucle Automático Activo' : 'Modo Manual'}</span>
+              <span>{playoutMode === 'autopilot' ? 'Piloto Automático (ON)' : 'Modo Manual'}</span>
             </button>
           )}
 
@@ -618,81 +615,6 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
         </div>
       ) : currentDayVideos.length === 0 ? (
         <div className="space-y-4">
-          {selectedDayOffset === 0 && (
-            <div className="bg-[#0b2236] border border-[#F8B133]/70 rounded-2xl p-4 sm:p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a547a] pb-3">
-                <div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-[#F8B133] uppercase">
-                    Parrilla Continua Precargada · 5 Cápsulas de Viajes en Bucle (PVW)
-                  </h3>
-                  <p className="text-[13px] text-slate-200 mt-0.5">
-                    Rueda automáticamente en la pantalla verde (PVW) usando <code className="text-[#F8B133]">/public/media-segurosfly/viaje-1..5.mp4</code>.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="bg-emerald-600 text-white text-[13px] font-extrabold px-3 py-1.5 rounded-xl">
-                    Bucle 24/7 Activo
-                  </span>
-                  {onStartFullLoopOnAir && (
-                    <button
-                      type="button"
-                      onClick={onStartFullLoopOnAir}
-                      className="bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] text-[13px] font-extrabold px-3.5 py-1.5 rounded-xl inline-flex items-center gap-1.5 shadow cursor-pointer"
-                    >
-                      <Repeat className="w-4 h-4" />
-                      <span>Iniciar Bucle 1→5 al Aire</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                {DEFAULT_TRAVEL_PLAYLIST.map((slot) => {
-                  const isSlotOnAir = currentlyPlayingVideoId
-                    ? currentlyPlayingVideoId === slot.id
-                    : activeLoopSlotId === slot.id;
-                  return (
-                    <div
-                      key={slot.id}
-                      className={`border rounded-xl p-3 flex flex-col justify-between gap-2 transition-all ${
-                        isSlotOnAir
-                          ? 'bg-[#1b4a70] border-[#F8B133] shadow-lg'
-                          : 'bg-[#123550] border-[#2a547a]'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <span className="text-[13px] font-extrabold text-[#F8B133]">
-                            #{slot.index} · {slot.time}
-                          </span>
-                          <span className="text-[13px] font-bold text-slate-200">{slot.fileName}</span>
-                        </div>
-                        <p className="text-sm font-bold text-white leading-snug">{slot.title}</p>
-                        <p className="text-[13px] text-slate-200 mt-0.5">{slot.destination}</p>
-                      </div>
-                      {onPlayDirectVideo && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onPlayDirectVideo(slot.mediaUrl, slot.title, slot.sponsor, slot.type, slot.id)
-                          }
-                          className={`w-full py-2 px-3 rounded-xl font-extrabold text-[13px] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                            isSlotOnAir
-                              ? 'bg-red-600 text-white animate-pulse'
-                              : 'bg-[#F8B133] hover:bg-[#ffc352] text-[#123550]'
-                          }`}
-                        >
-                          <Radio className="w-4 h-4" />
-                          <span>{isSlotOnAir ? 'Al Aire' : 'Emitir en Master'}</span>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           <div
             onClick={() => singleFileInputRef.current?.click()}
             className="border-2 border-dashed border-[#35648c] hover:border-[#F8B133] bg-[#0b2236] rounded-2xl p-8 text-center cursor-pointer transition-all flex flex-col items-center justify-center space-y-3"
@@ -821,7 +743,33 @@ export const UnifiedBroadcastScheduleManager: React.FC<UnifiedBroadcastScheduleM
                       </td>
 
                       <td className="p-3 text-center">
-                        <div className="flex items-center justify-center gap-2">
+                        <div className="flex items-center justify-center gap-2 flex-wrap">
+                          {onCuePreviewVideo && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (video.objectUrl) {
+                                  onCuePreviewVideo(
+                                    video.objectUrl,
+                                    video.title,
+                                    video.sponsor,
+                                    video.category,
+                                    video.id
+                                  );
+                                }
+                              }}
+                              className={`px-3 py-2 rounded-xl font-extrabold text-[13px] inline-flex items-center gap-1.5 transition-all cursor-pointer border ${
+                                cuedPreviewVideoId === video.id
+                                  ? 'bg-emerald-500 text-[#0b2236] border-emerald-300 shadow'
+                                  : 'bg-[#123550] hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/60'
+                              }`}
+                              title="Cargar este video en Pantalla Verde (PVW) sin interrumpir el Aire"
+                            >
+                              <Eye className="w-4 h-4 shrink-0" />
+                              <span>{cuedPreviewVideoId === video.id ? 'En Previa' : 'Previa'}</span>
+                            </button>
+                          )}
+
                           {onPlayDirectVideo && (
                             <button
                               type="button"

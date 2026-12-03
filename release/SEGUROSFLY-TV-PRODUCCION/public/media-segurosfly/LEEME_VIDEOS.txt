@@ -1,0 +1,6 @@
+CARPETA MULTIMEDIA — SEGUROSFLY TV
+===================================
+
+Coloca aquí tus archivos .mp4 reales si deseas servir videos corporativos
+directamente desde /media-segurosfly/nombre-del-video.mp4, o súbelos
+directamente desde la interfaz web en la sección "Parrilla & Videoteca".

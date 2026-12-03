@@ -24,8 +24,8 @@ interface DiagnosticPanelProps {
 }
 
 export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({ stats, currentChannel }) => {
-  const [activeTab, setActiveTab] = useState<'telemetry' | 'audio' | 'qSEGUROSFLY' | 'nodeInfo'>(
-    'qSEGUROSFLY'
+  const [activeTab, setActiveTab] = useState<'telemetry' | 'audio' | 'core' | 'nodeInfo'>(
+    'core'
   );
   const [pufResult, setPufResult] = useState<PUFVerificationResult>(() =>
     globalSovereignNode.verifyHardwarePUF(HARDWARE_PUF_ROOT)
@@ -49,9 +49,9 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({ stats, current
           <div className="flex flex-wrap items-center gap-2 text-[13px] sm:text-sm">
             <button
               type="button"
-              onClick={() => setActiveTab('qSEGUROSFLY')}
+              onClick={() => setActiveTab('core')}
               className={`px-3.5 py-2 rounded-xl font-extrabold transition-all inline-flex items-center gap-2 cursor-pointer border ${
-                activeTab === 'qSEGUROSFLY'
+                activeTab === 'core'
                   ? 'bg-[#F8B133] text-[#123550] border-[#F8B133]'
                   : 'bg-[#0b2236] text-white border-[#35648c] hover:border-[#F8B133]'
               }`}
@@ -107,7 +107,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({ stats, current
         </div>
 
         {/* Tab: Núcleo SegurosFly */}
-        {activeTab === 'qSEGUROSFLY' && (
+        {activeTab === 'core' && (
           <div className="space-y-4 text-[13px] sm:text-sm">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="bg-[#0b2236] border border-[#2a547a] p-3.5 rounded-xl flex flex-col justify-between gap-2">

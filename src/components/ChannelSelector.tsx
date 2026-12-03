@@ -313,44 +313,6 @@ export const ChannelSelector: React.FC<ChannelSelectorProps> = ({
             </div>
           </div>
 
-          {/* Quick SegurosFly Presets */}
-          <div className="flex flex-wrap items-center gap-2 my-3 pt-3 border-t border-[#2a547a] text-[13px]">
-            <span className="text-slate-200 font-bold">Señales SegurosFly:</span>
-            <button
-              type="button"
-              onClick={() => {
-                setCustomName('SegurosFly Señal Matriz HD');
-                setCustomUrl('/media-segurosfly/viaje-1.mp4');
-                setCustomCategory('INSTITUCIONAL');
-              }}
-              className="px-3 py-1.5 bg-[#123550] hover:bg-[#F8B133] text-white hover:text-[#123550] font-bold rounded-xl border border-[#35648c] cursor-pointer"
-            >
-              Matriz Corporativa 24/7
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCustomName('SegurosFly Europa Schengen');
-                setCustomUrl('/media-segurosfly/viaje-2.mp4');
-                setCustomCategory('GLOBAL');
-              }}
-              className="px-3 py-1.5 bg-[#123550] hover:bg-[#F8B133] text-white hover:text-[#123550] font-bold rounded-xl border border-[#35648c] cursor-pointer"
-            >
-              Especial Europa Schengen
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCustomName('SegurosFly eSIM & VIP Pass');
-                setCustomUrl('/media-segurosfly/viaje-4.mp4');
-                setCustomCategory('NOTICIAS');
-              }}
-              className="px-3 py-1.5 bg-[#123550] hover:bg-[#F8B133] text-white hover:text-[#123550] font-bold rounded-xl border border-[#35648c] cursor-pointer"
-            >
-              Aeropuertos & VIP Pass
-            </button>
-          </div>
-
           {customError && <p className="text-red-300 font-bold text-[13px] my-2">{customError}</p>}
 
           <div className="flex justify-end gap-2.5 mt-4">

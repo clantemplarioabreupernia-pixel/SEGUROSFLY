@@ -20,10 +20,11 @@ import { DiagnosticPanel } from './components/DiagnosticPanel';
 import { MasterControlBar } from './components/MasterControlBar';
 import { LiveRealityShoppingBar } from './components/LiveRealityShoppingBar';
 import { FloatingMcrDock } from './components/FloatingMcrDock';
+import { MasterAuthGate } from './components/MasterAuthGate';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import SEGUROSFLYTvPC from './components/SegurosFlyTvBackground';
 import { CURATED_CHANNELS } from './data/curatedChannels';
 import {
-  DEFAULT_TRAVEL_PLAYLIST,
   buildDefaultTravelScheduleItems,
 } from './data/defaultTravelPlaylist';
 
@@ -39,40 +40,18 @@ import {
   ScheduleItem,
   ScheduleClipItem,
   Channel,
+  QueuedPreviewItem,
 } from './types';
 import Hls from 'hls.js';
 
-const INITIAL_MEDIA_CLIPS: MediaClip[] = [
-  {
-    id: 'clip-1',
-    title: 'SEGUROSFLY // PLAN SMART — ASISTENCIA MÉDICA INTERNACIONAL',
-    duration: '00:30',
-    url: '/media-segurosfly/viaje-1.mp4',
-    category: 'COMERCIAL',
-  },
-  {
-    id: 'clip-2',
-    title: 'SEGUROSFLY // PLAN PLUS SCHENGEN & COBERTURA EUROPA',
-    duration: '00:25',
-    url: '/media-segurosfly/viaje-2.mp4',
-    category: 'COMERCIAL',
-  },
-  {
-    id: 'clip-3',
-    title: 'SEGUROSFLY // EXPERIENCIA VIP PRIORITY PASS & eSIM GLOBAL',
-    duration: '00:20',
-    url: '/media-segurosfly/viaje-4.mp4',
-    category: 'INTRO',
-  },
-];
+const INITIAL_MEDIA_CLIPS: MediaClip[] = [];
 
-function sanitizeMediaUrl(url?: string, fallbackIndex = 1, stripBlob = false): string {
-  const safeFallback = `/media-segurosfly/viaje-${((fallbackIndex - 1) % 5) + 1}.mp4`;
-  if (!url || typeof url !== 'string') return safeFallback;
-  if (url.startsWith('/media-segurosfly/') && !/^\/media-segurosfly\/viaje-[1-5]\.mp4$/.test(url)) {
-    return safeFallback;
+function sanitizeMediaUrl(url?: string, _fallbackIndex = 1, stripBlob = false): string {
+  if (!url || typeof url !== 'string') return '';
+  if (url.includes('/media-segurosfly/viaje-')) {
+    return '';
   }
-  if (stripBlob && url.startsWith('blob:')) return safeFallback;
+  if (stripBlob && url.startsWith('blob:')) return '';
   return url;
 }
 
@@ -153,13 +132,62 @@ export default function App() {
     return 'segurosfly-tv-live';
   });
 
-  // Master Video Switcher state: Red Review Screen (PGM) boots directly on 5-video continuous travel loop; Carátula toggles SegurosFly cover on demand
-  const [isStartupCover, setIsStartupCover] = useState<boolean>(false);
-  const [pgmSourceId, setPgmSourceId] = useState<SourceId>('external');
-  const [pvwSourceId, setPvwSourceId] = useState<SourceId>('cam1');
+  // Master Console Authentication (Token held strictly in JS memory, never localStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState<boolean>(false);
+  const [authNeedsSetup, setAuthNeedsSetup] = useState<boolean>(false);
+  const [isLogsModalOpen, setIsLogsModalOpen] = useState<boolean>(false);
+  const [serverLogs, setServerLogs] = useState<string[]>([]);
+  const [isLoadingLogs, setIsLoadingLogs] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay) {
+      setAuthChecked(true);
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/auth/status')
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        setAuthNeedsSetup(Boolean(data?.needsSetup));
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        if (!cancelled) setAuthChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay]);
+
+  const handleFetchServerLogs = async () => {
+    setIsLogsModalOpen(true);
+    if (!authToken) return;
+    setIsLoadingLogs(true);
+    try {
+      const res = await fetch('/api/logs', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setServerLogs(Array.isArray(data.lines) ? data.lines : []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingLogs(false);
+    }
+  };
+
+  // Master Video Switcher state: Red Screen (PGM) boots on Studio Cam 1 and Green Preview (PVW) on Señal 3 (Programación)
+  const [pgmSourceId, setPgmSourceId] = useState<SourceId>('cam1');
+  const [pvwSourceId, setPvwSourceId] = useState<SourceId>('external');
   const [pipSourceId, setPipSourceId] = useState<SourceId>('cam2');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('full');
-  const [activeTravelSlotIndex, setActiveTravelSlotIndex] = useState<number>(0);
+  const [mediaSyncVersion, setMediaSyncVersion] = useState<number>(0);
+  const [pvwQueuedMeta, setPvwQueuedMeta] = useState<QueuedPreviewItem | null>(null);
+  const [isPanicMode, setIsPanicMode] = useState<boolean>(false);
 
   // External free channel streams & Curated Grid
   const [channelList, setChannelList] = useState<Channel[]>(CURATED_CHANNELS);
@@ -204,30 +232,48 @@ export default function App() {
   });
   const [tickerOffset, setTickerOffset] = useState(0);
 
-  // 15-Day TV Grid Schedule state with localStorage persistence (seeded with 5-video travel loop)
+  // Scrub any stale template capsule URLs from localStorage on boot
+  useEffect(() => {
+    try {
+      const prog = localStorage.getItem('SEGUROSFLY_tv_active_prog_url');
+      if (prog && prog.includes('/media-segurosfly/viaje-')) {
+        localStorage.removeItem('SEGUROSFLY_tv_active_prog_url');
+      }
+      const media = localStorage.getItem('SEGUROSFLY_tv_active_media_url');
+      if (media && media.includes('/media-segurosfly/viaje-')) {
+        localStorage.removeItem('SEGUROSFLY_tv_active_media_url');
+      }
+    } catch (_) {}
+  }, []);
+
+  // 15-Day TV Grid Schedule state with localStorage persistence (starts clean; IndexedDB restores user videos)
   const [scheduleItems, setScheduleItems] = useState<ScheduleItem[]>(() => {
     try {
       const saved = localStorage.getItem('segurosfly_tv_schedule_v1');
       if (saved !== null) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((it: ScheduleItem, idx: number) => ({
-            ...it,
-            mediaUrl: sanitizeMediaUrl(it.mediaUrl, idx + 1, true),
-            items: Array.isArray(it.items)
-              ? it.items.map((c: ScheduleClipItem) => ({
-                  ...c,
-                  mediaUrl: sanitizeMediaUrl(c.mediaUrl, idx + 1, true),
-                }))
-              : it.items,
-          }));
+          return parsed
+            .filter((it: ScheduleItem) => !it.id?.startsWith('travel-') && !it.mediaUrl?.includes('/media-segurosfly/viaje-'))
+            .map((it: ScheduleItem, idx: number) => ({
+              ...it,
+              mediaUrl: sanitizeMediaUrl(it.mediaUrl, idx + 1, true),
+              items: Array.isArray(it.items)
+                ? it.items
+                    .filter((c: ScheduleClipItem) => !c.mediaUrl?.includes('/media-segurosfly/viaje-'))
+                    .map((c: ScheduleClipItem) => ({
+                      ...c,
+                      mediaUrl: sanitizeMediaUrl(c.mediaUrl, idx + 1, true),
+                    }))
+                : it.items,
+            }));
         }
       }
     } catch (_) {}
     return buildDefaultTravelScheduleItems();
   });
 
-  const [playoutMode, setPlayoutMode] = useState<PlayoutMode | 'loop'>('loop');
+  const [playoutMode, setPlayoutMode] = useState<PlayoutMode>('manual');
   const [lastTriggeredItemId, setLastTriggeredItemId] = useState<string | null>(null);
   const [currentlyPlayingItemId, setCurrentlyPlayingItemId] = useState<string | null>(null);
   const [currentlyPlayingClipId, setCurrentlyPlayingClipId] = useState<string | null>(null);
@@ -246,11 +292,13 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((c: MediaClip, idx: number) => ({
-            ...c,
-            url: sanitizeMediaUrl(c.url, idx + 1, true),
-            isLocal: false,
-          }));
+          return parsed
+            .map((c: MediaClip, idx: number) => ({
+              ...c,
+              url: sanitizeMediaUrl(c.url, idx + 1, true),
+              isLocal: false,
+            }))
+            .filter((c: MediaClip) => Boolean(c.url));
         }
       }
     } catch (_) {}
@@ -305,8 +353,9 @@ export default function App() {
   const [isMicActive, setIsMicActive] = useState(false);
   const [isGraphicsActive, setIsGraphicsActive] = useState(true);
 
-  // Hls.js instance reference for cleanup
+  // Hls.js instance references for cleanup
   const hlsExtRef = useRef<Hls | null>(null);
+  const hlsPvwRef = useRef<Hls | null>(null);
   const standbyCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const onProgEndedRef = useRef<() => void>(() => {});
   const onMediaEndedRef = useRef<() => void>(() => {});
@@ -327,18 +376,29 @@ export default function App() {
     }
   };
 
-  // Handler to unpause/unlock HTML5 audio
+  // Handler to unpause/unlock HTML5 audio (audio routing effect handles exact mute/volume per channel)
   const handleToggleAudioUnmute = () => {
     const nextState = !isAudioUnmuted;
     setIsAudioUnmuted(nextState);
 
-    sourcesMapRef.current.forEach((video) => {
-      if (video) {
-        if (nextState) {
-          playVideoSafely(video, true);
+    const monitorTargetId: SourceId =
+      audioMonitorSource === 'pvw'
+        ? pvwSourceId
+        : audioMonitorSource === 'pgm'
+        ? pgmSourceId
+        : audioMonitorSource;
+
+    sourcesMapRef.current.forEach((video, id) => {
+      if (!video) return;
+      if (nextState) {
+        const shouldUnmuteNow = id === monitorTargetId;
+        if (video.getAttribute('src') || video.srcObject) {
+          playVideoSafely(video, shouldUnmuteNow);
         } else {
-          video.muted = true;
+          video.muted = !shouldUnmuteNow;
         }
+      } else {
+        video.muted = true;
       }
     });
   };
@@ -491,22 +551,30 @@ export default function App() {
               hls.recoverMediaError();
               break;
             default:
-              console.warn('Unrecoverable HLS error, switching to fallback:', data);
+              console.warn('Unrecoverable HLS error:', data);
               hls.destroy();
-              video.src = matchedChannel.fallbackUrl || '/media-segurosfly/viaje-1.mp4';
-              video.play().catch(() => {});
+              if (matchedChannel.fallbackUrl) {
+                video.src = matchedChannel.fallbackUrl;
+                video.play().catch(() => {});
+                setMediaSyncVersion((v) => v + 1);
+              }
               break;
           }
         }
       });
 
       hlsExtRef.current = hls;
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    } else if (video.canPlayType('application/vnd.apple.mpegurl') && streamUrl) {
       video.src = streamUrl;
       video.play().catch(() => {});
+      setMediaSyncVersion((v) => v + 1);
     } else {
-      video.src = matchedChannel.fallbackUrl || streamUrl;
-      video.play().catch(() => {});
+      const resolvedUrl = matchedChannel.fallbackUrl || streamUrl;
+      if (resolvedUrl) {
+        video.src = resolvedUrl;
+        video.play().catch(() => {});
+        setMediaSyncVersion((v) => v + 1);
+      }
     }
   };
 
@@ -518,7 +586,7 @@ export default function App() {
       name: name || `Stream Personalizado`,
       category: 'GLOBAL',
       streamUrl: url,
-      fallbackUrl: '/media-segurosfly/viaje-1.mp4',
+      fallbackUrl: '',
       badge: 'IPTV',
       country: 'GLOBAL',
       description: 'Canal en vivo sintonizado manualmente',
@@ -563,9 +631,11 @@ export default function App() {
           setIsMicActive(true);
         })
         .catch(() => {
-          videoCam1.src = '/media-segurosfly/viaje-1.mp4';
-          videoCam1.loop = true;
-          videoCam1.play().catch(() => {});
+          videoCam1.srcObject = null;
+          videoCam1.removeAttribute('src');
+          videoCam1.load();
+          setIsCameraActive(false);
+          setIsMicActive(false);
         });
     }
     loadExternalStream(externalChannel);
@@ -584,17 +654,16 @@ export default function App() {
       setIsMicActive(stream.getAudioTracks().some((t) => t.enabled));
     } else {
       videoCam1.srcObject = null;
-      videoCam1.src = '/media-segurosfly/viaje-1.mp4';
-      videoCam1.loop = true;
-      videoCam1.play().catch(() => {});
+      videoCam1.removeAttribute('src');
+      videoCam1.load();
       setIsCameraActive(false);
       setIsMicActive(false);
     }
   };
 
-  // Setup Video Elements on Startup (skipped on remote mobile / viewer modes)
+  // Setup Video Elements on Startup (skipped until Master is authenticated and skipped on remote/viewer modes)
   useEffect(() => {
-    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay) return;
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
 
     // 1. Setup Cam 1 (Webcam or Studio Local)
     const videoCam1 = document.createElement('video');
@@ -613,9 +682,8 @@ export default function App() {
       })
       .catch((err) => {
         console.warn('Cámara/Micrófono de PC no detectados en inicio:', err);
-        videoCam1.src = '/media-segurosfly/viaje-1.mp4';
-        videoCam1.loop = true;
-        videoCam1.play().catch(() => {});
+        setIsCameraActive(false);
+        setIsMicActive(false);
       });
 
     sourcesMapRef.current.set('cam1', videoCam1);
@@ -629,24 +697,24 @@ export default function App() {
     sourcesMapRef.current.set('cam2', videoCam2);
     resetCam2ToStandby();
 
-    // 3. Setup SEÑAL 3 Video (PROGRAMACIÓN TV 24/7 — BUCLE DE 5 VIDEOS EN PVW)
+    // 3. Setup SEÑAL 3 Video (PROGRAMACIÓN TV 24/7)
     const videoExt = document.createElement('video');
     videoExt.preload = 'metadata';
     videoExt.autoplay = true;
     videoExt.muted = true;
+    videoExt.loop = true;
     videoExt.playsInline = true;
     const initialProgUrl = sanitizeMediaUrl(
       scheduleItems[0]?.mediaUrl || scheduleItems[0]?.items?.[0]?.mediaUrl,
       1
     );
-    videoExt.src = initialProgUrl;
+    if (initialProgUrl) {
+      videoExt.src = initialProgUrl;
+      playVideoSafely(videoExt, false);
+    }
     videoExt.onended = () => {
       onProgEndedRef.current();
     };
-    videoExt.onerror = () => {
-      onProgEndedRef.current();
-    };
-    playVideoSafely(videoExt, false);
     sourcesMapRef.current.set('external', videoExt);
 
     // 4. Setup SEÑAL 4 Video (COMERCIALES, SPOTS 15-30s, PAUTA CORPORATIVA)
@@ -656,27 +724,61 @@ export default function App() {
     videoMedia.muted = true;
     videoMedia.loop = false;
     videoMedia.playsInline = true;
-    videoMedia.src = INITIAL_MEDIA_CLIPS[0].url;
+    if (mediaClips[0]?.url) {
+      videoMedia.src = mediaClips[0].url;
+      playVideoSafely(videoMedia, false);
+    }
     videoMedia.onended = () => {
       onMediaEndedRef.current();
     };
-    playVideoSafely(videoMedia, false);
     sourcesMapRef.current.set('media', videoMedia);
+
+    // 5. Setup Independent PVW Deck (A/B Cue Monitor for next video/commercial without interrupting PGM)
+    const videoPvwDeck = document.createElement('video');
+    videoPvwDeck.preload = 'auto';
+    videoPvwDeck.autoplay = true;
+    videoPvwDeck.muted = true;
+    videoPvwDeck.loop = true;
+    videoPvwDeck.playsInline = true;
+    sourcesMapRef.current.set('pvw_deck', videoPvwDeck);
 
     return () => {
       if (hlsExtRef.current) {
         hlsExtRef.current.destroy();
         hlsExtRef.current = null;
       }
+      if (hlsPvwRef.current) {
+        hlsPvwRef.current.destroy();
+        hlsPvwRef.current = null;
+      }
       sourcesMapRef.current.forEach((v) => {
         if (v) {
           v.pause();
-          v.src = '';
+          v.removeAttribute('src');
           v.srcObject = null;
+          v.load();
         }
       });
     };
-  }, [isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay]);
+  }, [isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay, authToken]);
+
+  // Preload first real schedule video into SEÑAL 3 once IndexedDB vault resolves
+  useEffect(() => {
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
+    const extVideo = sourcesMapRef.current.get('external');
+    if (!extVideo || extVideo.getAttribute('src') || extVideo.srcObject) return;
+    const firstUrl = sanitizeMediaUrl(
+      scheduleItems[0]?.mediaUrl || scheduleItems[0]?.items?.[0]?.mediaUrl,
+      1
+    );
+    if (firstUrl) {
+      extVideo.src = firstUrl;
+      extVideo.loop = playoutMode !== 'autopilot';
+      extVideo.load();
+      playVideoSafely(extVideo, false);
+      setMediaSyncVersion((v) => v + 1);
+    }
+  }, [scheduleItems, authToken, isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay, playoutMode]);
 
   // Helper to send complete master state to connected phone
   const sendMasterSyncState = (conn?: DataConnection | null) => {
@@ -706,53 +808,107 @@ export default function App() {
     }
   };
 
-  // Active travel slot derived from the 5 packaged historical travel capsules
-  const activeTravelSlot = {
-    ...DEFAULT_TRAVEL_PLAYLIST[activeTravelSlotIndex % DEFAULT_TRAVEL_PLAYLIST.length],
-    total: DEFAULT_TRAVEL_PLAYLIST.length,
-  };
-
-  // Continuous loop watchdog for the 5-video travel playlist (ensures 1->2->3->4->5->1 never stalls)
+  // Keep SEÑAL 3 video loop flag synced with playoutMode (manual loops seamlessly; autopilot advances schedule)
   useEffect(() => {
-    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay) return;
-    if (playoutMode !== 'loop') return;
+    const extVideo = sourcesMapRef.current.get('external');
+    if (extVideo) {
+      extVideo.loop = playoutMode !== 'autopilot';
+    }
+  }, [playoutMode]);
 
-    const timer = setInterval(() => {
-      const extVideo = sourcesMapRef.current.get('external');
-      if (!extVideo || extVideo.ended) {
-        onProgEndedRef.current();
-      }
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [playoutMode, isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay]);
-
-  // Helper to build live canvas MediaStream for WebRTC Public Viewers
+  // Helper to build live canvas MediaStream for WebRTC Public Viewers & Clean Output window
   const buildLiveMasterStream = (): MediaStream | null => {
     const canvas = pgmCanvasElRef.current;
     if (!canvas || typeof canvas.captureStream !== 'function') return null;
     try {
       const stream = canvas.captureStream(30);
+      const pgmVideo = sourcesMapRef.current.get(pgmSourceId);
+      if (pgmVideo) {
+        if (pgmVideo.srcObject instanceof MediaStream) {
+          pgmVideo.srcObject.getAudioTracks().forEach((track) => {
+            try {
+              stream.addTrack(track.clone());
+            } catch {}
+          });
+        } else {
+          try {
+            const videoWithCapture = pgmVideo as HTMLVideoElement & {
+              captureStream?: () => MediaStream;
+              mozCaptureStream?: () => MediaStream;
+            };
+            const elStream = videoWithCapture.captureStream?.() || videoWithCapture.mozCaptureStream?.();
+            elStream?.getAudioTracks().forEach((track) => {
+              try {
+                stream.addTrack(track.clone());
+              } catch {}
+            });
+          } catch {}
+        }
+      }
       return stream;
     } catch {
       return null;
     }
   };
 
+  // Refs for PeerJS callbacks & heartbeat so adding clips/switching channels NEVER tears down WebRTC Master Node
+  const fullTickerText = tickerItems
+    .filter((t) => t.active)
+    .map((t) => `[${t.category}] ${t.text}`)
+    .join('  ///  ');
+
+  const peerContextRef = useRef({
+    pgmSourceId,
+    pvwSourceId,
+    pipSourceId,
+    layoutMode,
+    lowerThird,
+    fullTickerText,
+    mediaClips,
+    scheduleItems,
+    isAudioUnmuted,
+    isPhoneConnected,
+    currentlyPlayingItemId,
+    currentlyPlayingClipId,
+    activeClipId,
+  });
+  peerContextRef.current = {
+    pgmSourceId,
+    pvwSourceId,
+    pipSourceId,
+    layoutMode,
+    lowerThird,
+    fullTickerText,
+    mediaClips,
+    scheduleItems,
+    isAudioUnmuted,
+    isPhoneConnected,
+    currentlyPlayingItemId,
+    currentlyPlayingClipId,
+    activeClipId,
+  };
+  const peerActionsRef = useRef({
+    onPlayClipOnAir: (_clip: MediaClip) => {},
+    onDirectPlayScheduleItem: (_item: ScheduleItem) => {},
+    onExecuteCut: () => {},
+  });
+
   // Master WebRTC Studio Node for Mobile Reporter & Public Viewer Connections
   useEffect(() => {
-    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay) return;
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
 
     let isSubscribed = true;
     let peerInstance: Peer | null = null;
-    let heartbeatInterval: any = null;
-    let retryTimeout: any = null;
+    let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
 
     const registerWithServer = async (masterId: string) => {
       try {
         await fetch('/api/webrtc/register', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken}`,
+          },
           body: JSON.stringify({ roomId, masterPeerId: masterId }),
         });
       } catch (_) {}
@@ -777,16 +933,13 @@ export default function App() {
 
         peerInstance.on('open', (id) => {
           if (!isSubscribed) return;
-          console.log('[Master Studio] WebRTC Master Node listo con ID:', id);
           registerWithServer(id);
         });
 
         peerInstance.on('call', (incomingCall) => {
           if (!isSubscribed) return;
-          console.log('[Master Studio] Llamada entrante de celular reportero:', incomingCall);
           activeCallRef.current = incomingCall;
 
-          // Provide return video/audio stream from Master PC (IFB)
           const videoCam1 = sourcesMapRef.current.get('cam1');
           let returnStream: MediaStream | undefined = undefined;
 
@@ -798,14 +951,13 @@ export default function App() {
 
           incomingCall.on('stream', (remoteStream) => {
             if (!isSubscribed) return;
-            console.log('[Master Studio] Stream WebRTC en vivo recibido del celular:', remoteStream);
             const videoCam2 = sourcesMapRef.current.get('cam2');
             if (videoCam2) {
               videoCam2.srcObject = remoteStream;
-              videoCam2.muted = true; // prevent autoplay blocking on browsers
+              videoCam2.muted = true;
               videoCam2.setAttribute('playsinline', 'true');
               videoCam2.setAttribute('autoplay', 'true');
-              videoCam2.play().catch((e) => console.warn('Error al reproducir CAM 2:', e));
+              videoCam2.play().catch(() => {});
             }
 
             setIsPhoneConnected(true);
@@ -814,7 +966,6 @@ export default function App() {
             setMobileReporterName(metaName);
             setMobileReporterLocation(metaLoc);
 
-            // Update lower third if CAM 2 is currently active
             setLowerThird((prev) => ({
               ...prev,
               title: metaName.toUpperCase(),
@@ -822,7 +973,6 @@ export default function App() {
               location: metaLoc.toUpperCase(),
             }));
 
-            // Unmute Cam 2 on the mixer
             setAudioChannels((prev) =>
               prev.map((c) => (c.id === 'cam2' ? { ...c, muted: false, volume: 1 } : c))
             );
@@ -830,13 +980,11 @@ export default function App() {
 
           incomingCall.on('close', () => {
             if (!isSubscribed) return;
-            console.log('[Master Studio] Celular reportero desconectado');
             setIsPhoneConnected(false);
             resetCam2ToStandby();
           });
 
-          incomingCall.on('error', (err) => {
-            console.warn('[Master Studio] Error en stream de celular:', err);
+          incomingCall.on('error', () => {
             if (!isSubscribed) return;
             setIsPhoneConnected(false);
             resetCam2ToStandby();
@@ -845,21 +993,26 @@ export default function App() {
 
         peerInstance.on('connection', (conn) => {
           if (!isSubscribed) return;
-          const isViewer = conn.metadata && conn.metadata.role === 'viewer';
+          const role = conn.metadata?.role;
+          const isViewer = role === 'viewer';
+          const isBroadcastOutput = role === 'broadcast';
 
-          if (isViewer) {
-            viewerConnsRef.current.set(conn.peer, conn);
-            setViewerCount(viewerConnsRef.current.size);
+          if (isViewer || isBroadcastOutput) {
+            if (isViewer) {
+              viewerConnsRef.current.set(conn.peer, conn);
+              setViewerCount(viewerConnsRef.current.size);
+            }
 
             conn.on('open', () => {
-              conn.send({
-                type: 'VIEWER_STATE_SYNC',
-                isStartupCover,
-                pgmSourceId,
-                lowerThird,
-                tickerText: fullTickerText,
-                activeTravelSlot,
-              });
+              const ctx = peerContextRef.current;
+              if (isViewer) {
+                conn.send({
+                  type: 'VIEWER_STATE_SYNC',
+                  pgmSourceId: ctx.pgmSourceId,
+                  lowerThird: ctx.lowerThird,
+                  tickerText: ctx.fullTickerText,
+                });
+              }
               const liveStream = buildLiveMasterStream();
               if (liveStream && peerInstance) {
                 try {
@@ -882,14 +1035,15 @@ export default function App() {
             });
 
             conn.on('close', () => {
-              viewerConnsRef.current.delete(conn.peer);
-              setViewerCount(viewerConnsRef.current.size);
+              if (isViewer) {
+                viewerConnsRef.current.delete(conn.peer);
+                setViewerCount(viewerConnsRef.current.size);
+              }
             });
 
             return;
           }
 
-          console.log('[Master Studio] Canal de datos bidireccional abierto con el teléfono');
           activeDataConnRef.current = conn;
           setIsPhoneConnected(true);
 
@@ -900,6 +1054,7 @@ export default function App() {
           conn.on('data', (data: any) => {
             if (!isSubscribed) return;
             if (!data || typeof data !== 'object') return;
+            const ctx = peerContextRef.current;
 
             if (data.type === 'VIEWER_SUBSCRIBE') {
               viewerConnsRef.current.set(conn.peer, conn);
@@ -920,12 +1075,11 @@ export default function App() {
               if (data.location) setMobileReporterLocation(data.location);
             } else if (data.type === 'SWITCH_PGM') {
               if (data.sourceId) {
-                setIsStartupCover(false);
                 setPgmSourceId(data.sourceId);
                 if (data.sourceId === 'external') {
                   const extVid = sourcesMapRef.current.get('external');
                   if (extVid) {
-                    extVid.muted = !isAudioUnmuted;
+                    extVid.muted = !ctx.isAudioUnmuted;
                     extVid.play().catch(() => {});
                   }
                 }
@@ -933,11 +1087,11 @@ export default function App() {
             } else if (data.type === 'SWITCH_PVW') {
               if (data.sourceId) setPvwSourceId(data.sourceId);
             } else if (data.type === 'TRIGGER_SPOT') {
-              const spot = mediaClips.find((c) => c.id === data.clipId) || mediaClips[0] || INITIAL_MEDIA_CLIPS[0];
-              if (spot) handlePlayClipOnAir(spot);
+              const spot = ctx.mediaClips.find((c) => c.id === data.clipId) || ctx.mediaClips[0];
+              if (spot) peerActionsRef.current.onPlayClipOnAir(spot);
             } else if (data.type === 'PLAY_PROGRAM') {
-              const item = scheduleItems.find((i) => i.id === data.itemId) || scheduleItems[0];
-              if (item) handleDirectPlayScheduleItem(item);
+              const item = ctx.scheduleItems.find((i) => i.id === data.itemId) || ctx.scheduleItems[0];
+              if (item) peerActionsRef.current.onDirectPlayScheduleItem(item);
             } else if (data.type === 'SET_LOWER_THIRD') {
               if (data.lowerThird) setLowerThird(data.lowerThird);
             } else if (data.type === 'TOGGLE_LOWER_THIRD') {
@@ -972,7 +1126,7 @@ export default function App() {
       try {
         const res = await fetch(`/api/webrtc/room/${encodeURIComponent(roomId)}`);
         const roomData = await res.json();
-        if (roomData && roomData.reporterOnline && !isPhoneConnected) {
+        if (roomData && roomData.reporterOnline && !peerContextRef.current.isPhoneConnected) {
           setIsPhoneConnected(true);
           if (roomData.reporterName) setMobileReporterName(roomData.reporterName);
         }
@@ -982,7 +1136,6 @@ export default function App() {
     return () => {
       isSubscribed = false;
       if (heartbeatInterval) clearInterval(heartbeatInterval);
-      if (retryTimeout) clearTimeout(retryTimeout);
       if (activeCallRef.current) {
         try {
           activeCallRef.current.close();
@@ -1000,170 +1153,177 @@ export default function App() {
         } catch (_) {}
       }
     };
-  }, [isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay, roomId, isAudioUnmuted, mediaClips, scheduleItems, isPhoneConnected]);
+  }, [isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay, authToken, roomId]);
 
-  // Ticker text concatenation
-  const fullTickerText = tickerItems
-    .filter((t) => t.active)
-    .map((t) => `[${t.category}] ${t.text}`)
-    .join('  ///  ');
+  // Load ANY upcoming video/spot/URL into independent PVW Deck without interrupting PGM broadcast
+  const handleCuePreviewVideo = (queued: QueuedPreviewItem) => {
+    const cleanUrl = sanitizeMediaUrl(queued.url, 1);
+    if (!cleanUrl) return;
 
-  // Broadcast Tally and Master State to connected mobile phones (reporters & public viewers)
-  useEffect(() => {
-    sendMasterSyncState();
-    viewerConnsRef.current.forEach((conn) => {
-      if (conn.open) {
-        conn.send({
-          type: 'VIEWER_STATE_SYNC',
-          isStartupCover,
-          pgmSourceId,
-          lowerThird,
-          tickerText: fullTickerText,
-          activeTravelSlot,
-        });
+    const pvwVideo = sourcesMapRef.current.get('pvw_deck');
+    if (pvwVideo) {
+      if (hlsPvwRef.current) {
+        hlsPvwRef.current.destroy();
+        hlsPvwRef.current = null;
       }
-    });
-  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, lowerThird, fullTickerText, currentlyPlayingItemId, activeClipId, isStartupCover, activeTravelSlot]);
+      pvwVideo.onended = null;
+      pvwVideo.loop = queued.targetBus === 'external';
 
-  // Continuous Ticker text scrolling tick
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTickerOffset((prev) => (prev > 2800 ? -200 : prev + 1.8));
-    }, 30);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Select a specific capsule in the 5-video travel loop (updates PVW or immediately goes Live on PGM)
-  const handleSelectTravelLoopSlot = (slotIndex: number, goLiveOnPgm: boolean = false) => {
-    const safeIdx = ((slotIndex % DEFAULT_TRAVEL_PLAYLIST.length) + DEFAULT_TRAVEL_PLAYLIST.length) % DEFAULT_TRAVEL_PLAYLIST.length;
-    const slot = DEFAULT_TRAVEL_PLAYLIST[safeIdx];
-    if (!slot) return;
-
-    setActiveTravelSlotIndex(safeIdx);
-    setCurrentlyPlayingItemId(null);
-    setCurrentlyPlayingClipId(null);
-
-    try {
-      localStorage.setItem('SEGUROSFLY_tv_active_prog_url', slot.mediaUrl);
-    } catch (_) {}
-
-    const extVideo = sourcesMapRef.current.get('external');
-    const shouldPlayAudio = isAudioUnmuted && (goLiveOnPgm || (!isStartupCover && pgmSourceId === 'external') || audioMonitorSource === 'pvw' || audioMonitorSource === 'external');
-    if (extVideo) {
-      extVideo.src = slot.mediaUrl;
-      extVideo.loop = false;
-      extVideo.load();
-      try {
-        extVideo.currentTime = 0;
-      } catch (_) {}
-      playVideoSafely(extVideo, shouldPlayAudio);
+      if (Hls.isSupported() && cleanUrl.includes('.m3u8')) {
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 20 });
+        hls.loadSource(cleanUrl);
+        hls.attachMedia(pvwVideo);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          playVideoSafely(pvwVideo, isAudioUnmuted && audioMonitorSource === 'pvw');
+        });
+        hlsPvwRef.current = hls;
+      } else {
+        pvwVideo.src = cleanUrl;
+        pvwVideo.load();
+        try {
+          pvwVideo.currentTime = 0;
+        } catch (_) {}
+        playVideoSafely(pvwVideo, isAudioUnmuted && audioMonitorSource === 'pvw');
+      }
     }
 
-    if (goLiveOnPgm) {
-      setIsStartupCover(false);
-      setPgmSourceId('external');
-      setLayoutMode('full');
-      setAudioChannels((prev) =>
-        prev.map((c) => (c.id === 'external' ? { ...c, muted: false, volume: 0.9 } : { ...c, muted: true }))
-      );
+    setPvwQueuedMeta({ ...queued, url: cleanUrl });
+    setPvwSourceId('pvw_deck');
+    setMediaSyncVersion((v) => v + 1);
+  };
+
+  // Switcher Cut / Take Execution (zero-reload A/B swap when pvw_deck is cued, or direct PVW <-> PGM swap)
+  const handleExecuteCut = () => {
+    if (pvwSourceId === 'pvw_deck' && pvwQueuedMeta) {
+      const targetBus = pvwQueuedMeta.targetBus;
+      const pvwDeckVideo = sourcesMapRef.current.get('pvw_deck');
+      const busVideo = sourcesMapRef.current.get(targetBus);
+
+      if (pvwDeckVideo && busVideo) {
+        // Swap HTMLVideoElements in place so cued PVW keeps playing seamlessly on PGM without black-frame reload
+        sourcesMapRef.current.set(targetBus, pvwDeckVideo);
+        sourcesMapRef.current.set('pvw_deck', busVideo);
+
+        if (targetBus === 'external') {
+          const oldExtHls = hlsExtRef.current;
+          hlsExtRef.current = hlsPvwRef.current;
+          hlsPvwRef.current = oldExtHls;
+          pvwDeckVideo.loop = playoutMode !== 'autopilot';
+          pvwDeckVideo.onended = () => onProgEndedRef.current();
+        } else {
+          pvwDeckVideo.loop = false;
+          pvwDeckVideo.onended = () => onMediaEndedRef.current();
+        }
+        busVideo.onended = null;
+        busVideo.pause();
+        playVideoSafely(pvwDeckVideo, isAudioUnmuted);
+      }
+
+      if (targetBus === 'external') {
+        setActiveClipId(null);
+        setCurrentlyPlayingItemId(pvwQueuedMeta.itemId || null);
+        setCurrentlyPlayingClipId(null);
+        try {
+          localStorage.setItem('SEGUROSFLY_tv_active_prog_url', pvwQueuedMeta.url);
+        } catch (_) {}
+        setAudioChannels((prev) =>
+          prev.map((c) => (c.id === 'external' ? { ...c, muted: false, volume: 0.9 } : { ...c, muted: true }))
+        );
+      } else {
+        setActiveClipId(pvwQueuedMeta.clipId || null);
+        setCurrentlyPlayingClipId(pvwQueuedMeta.clipId || null);
+        try {
+          localStorage.setItem('SEGUROSFLY_tv_active_media_url', pvwQueuedMeta.url);
+        } catch (_) {}
+        setAudioChannels((prev) =>
+          prev.map((c) => (c.id === 'media' ? { ...c, muted: false, volume: 1 } : { ...c, muted: true }))
+        );
+      }
+
       setLowerThird({
         enabled: true,
-        title: slot.title,
-        subtitle: `AUSPICIA: ${slot.sponsor} • BUCLE ${slot.index}/5 EN VIVO`,
-        location: `${slot.destination} • +190 PAÍSES`,
+        title: pvwQueuedMeta.title,
+        subtitle: pvwQueuedMeta.sponsor
+          ? `AUSPICIA: ${pvwQueuedMeta.sponsor}`
+          : pvwQueuedMeta.category
+          ? `CATEGORÍA: ${pvwQueuedMeta.category}`
+          : 'SEGUROSFLY TV • EN VIVO',
+        location: 'SEGUROSFLY TV • ASISTENCIA INTERNACIONAL +190 PAÍSES',
         theme: 'SEGUROSFLY',
         priceTag: 'DESDE USD $0.99/DIA',
         whatsapp: '+1 936 548 6775',
         maskHeight: 'tall_broadcast',
       });
-    } else {
-      setPvwSourceId('external');
-    }
-  };
 
-  // Switcher Cut / Take Execution (lifts Startup Cover when transitioning PVW -> PGM)
-  const handleExecuteCut = () => {
+      const prevPgm = pgmSourceId;
+      setPgmSourceId(targetBus);
+      setPvwSourceId(prevPgm === targetBus ? 'pvw_deck' : prevPgm);
+      setPvwQueuedMeta(null);
+      setMediaSyncVersion((v) => v + 1);
+      return;
+    }
+
     const targetToStart = pvwSourceId;
     const targetVideo = sourcesMapRef.current.get(targetToStart);
     if (targetVideo) {
-      if (!targetVideo.src && !targetVideo.srcObject) {
-        targetVideo.src =
+      if (!targetVideo.getAttribute('src') && !targetVideo.srcObject) {
+        const fallbackUrl =
           targetToStart === 'media'
-            ? mediaClips[0]?.url || INITIAL_MEDIA_CLIPS[0].url
-            : DEFAULT_TRAVEL_PLAYLIST[activeTravelSlotIndex % DEFAULT_TRAVEL_PLAYLIST.length]?.mediaUrl ||
-              '/media-segurosfly/viaje-1.mp4';
-        targetVideo.load();
+            ? mediaClips[0]?.url || ''
+            : targetToStart === 'external'
+            ? sanitizeMediaUrl(scheduleItems[0]?.mediaUrl || scheduleItems[0]?.items?.[0]?.mediaUrl, 1)
+            : '';
+        if (fallbackUrl) {
+          targetVideo.src = fallbackUrl;
+          targetVideo.load();
+          setMediaSyncVersion((v) => v + 1);
+        }
       } else if (targetVideo.ended) {
         try {
           targetVideo.currentTime = 0;
         } catch (_) {}
       }
-      playVideoSafely(targetVideo, isAudioUnmuted);
+      if (targetVideo.getAttribute('src') || targetVideo.srcObject) {
+        playVideoSafely(targetVideo, isAudioUnmuted);
+      }
     }
 
-    if (targetToStart === 'external') {
-      const slot = DEFAULT_TRAVEL_PLAYLIST[activeTravelSlotIndex % DEFAULT_TRAVEL_PLAYLIST.length];
-      if (slot) {
-        setLowerThird({
-          enabled: true,
-          title: slot.title,
-          subtitle: `AUSPICIA: ${slot.sponsor} • BUCLE ${slot.index}/5 EN VIVO`,
-          location: `${slot.destination} • +190 PAÍSES`,
-          theme: 'SEGUROSFLY',
-          priceTag: 'DESDE USD $0.99/DIA',
-          whatsapp: '+1 936 548 6775',
-          maskHeight: 'tall_broadcast',
-        });
-      }
+    if (targetToStart === 'external' || targetToStart === 'media') {
       setAudioChannels((prev) =>
-        prev.map((c) => (c.id === 'external' ? { ...c, muted: false, volume: 0.9 } : c))
+        prev.map((c) =>
+          c.id === targetToStart ? { ...c, muted: false, volume: 0.9 } : { ...c, muted: true }
+        )
       );
     }
 
-    if (isStartupCover) {
-      setIsStartupCover(false);
-      const prevPgm = pgmSourceId;
-      setPgmSourceId(targetToStart);
-      setPvwSourceId(prevPgm === targetToStart ? 'cam1' : prevPgm);
-      return;
-    }
     const prevPgm = pgmSourceId;
     setPgmSourceId(targetToStart);
     setPvwSourceId(prevPgm);
   };
 
   const handleSelectPgmAndGoLive = (src: SourceId) => {
-    setIsStartupCover(false);
     setPgmSourceId(src);
     const targetVideo = sourcesMapRef.current.get(src);
     if (targetVideo) {
-      if (!targetVideo.src && !targetVideo.srcObject) {
-        targetVideo.src =
+      if (!targetVideo.getAttribute('src') && !targetVideo.srcObject) {
+        const fallbackUrl =
           src === 'media'
-            ? mediaClips[0]?.url || INITIAL_MEDIA_CLIPS[0].url
-            : DEFAULT_TRAVEL_PLAYLIST[activeTravelSlotIndex % DEFAULT_TRAVEL_PLAYLIST.length]?.mediaUrl ||
-              '/media-segurosfly/viaje-1.mp4';
-        targetVideo.load();
+            ? mediaClips[0]?.url || ''
+            : src === 'external'
+            ? sanitizeMediaUrl(scheduleItems[0]?.mediaUrl || scheduleItems[0]?.items?.[0]?.mediaUrl, 1)
+            : '';
+        if (fallbackUrl) {
+          targetVideo.src = fallbackUrl;
+          targetVideo.load();
+          setMediaSyncVersion((v) => v + 1);
+        }
       } else if (targetVideo.ended) {
         try {
           targetVideo.currentTime = 0;
         } catch (_) {}
       }
-      playVideoSafely(targetVideo, isAudioUnmuted);
-    }
-    if (src === 'external') {
-      const slot = DEFAULT_TRAVEL_PLAYLIST[activeTravelSlotIndex % DEFAULT_TRAVEL_PLAYLIST.length];
-      if (slot) {
-        setLowerThird({
-          enabled: true,
-          title: slot.title,
-          subtitle: `AUSPICIA: ${slot.sponsor} • BUCLE ${slot.index}/5 EN VIVO`,
-          location: `${slot.destination} • +190 PAÍSES`,
-          theme: 'SEGUROSFLY',
-          priceTag: 'DESDE USD $0.99/DIA',
-          whatsapp: '+1 936 548 6775',
-          maskHeight: 'tall_broadcast',
-        });
+      if (targetVideo.getAttribute('src') || targetVideo.srcObject) {
+        playVideoSafely(targetVideo, isAudioUnmuted);
       }
     }
   };
@@ -1171,6 +1331,8 @@ export default function App() {
   // Play clip on air from COMERCIALES (SEÑAL 4) with clean audio and safe playback
   const handlePlayClipOnAir = (clip: MediaClip) => {
     const resolvedUrl = sanitizeMediaUrl(clip.url, 1);
+    if (!resolvedUrl) return;
+
     setActiveClipId(clip.id);
     setCurrentlyPlayingClipId(clip.id);
 
@@ -1188,6 +1350,7 @@ export default function App() {
       } catch (_) {}
       playVideoSafely(mediaVideo, true);
     }
+    setMediaSyncVersion((v) => v + 1);
 
     // Mute background programming video during commercial break
     const extVideo = sourcesMapRef.current.get('external');
@@ -1195,7 +1358,6 @@ export default function App() {
       extVideo.muted = true;
     }
 
-    setIsStartupCover(false);
     setPgmSourceId('media');
     setLayoutMode('full');
 
@@ -1224,6 +1386,8 @@ export default function App() {
     const progVideo = sourcesMapRef.current.get('external');
     const targetClip = specificClip || item.items?.[0];
     const targetUrl = sanitizeMediaUrl(targetClip?.mediaUrl || item.mediaUrl, 1);
+    if (!targetUrl) return;
+
     const targetTitle = targetClip?.title || item.title;
     const targetSponsor = targetClip?.sponsor || item.sponsor || 'SEGUROSFLY TV';
 
@@ -1231,24 +1395,20 @@ export default function App() {
     setCurrentlyPlayingItemId(item.id);
     setCurrentlyPlayingClipId(targetClip ? targetClip.id : null);
 
-    const matchedIdx = DEFAULT_TRAVEL_PLAYLIST.findIndex((s) => s.mediaUrl === targetUrl || s.id === item.id);
-    if (matchedIdx !== -1) {
-      setActiveTravelSlotIndex(matchedIdx);
-    }
-
     try {
       localStorage.setItem('SEGUROSFLY_tv_active_prog_url', targetUrl);
     } catch (_) {}
 
     if (progVideo) {
       progVideo.src = targetUrl;
-      progVideo.loop = false;
+      progVideo.loop = playoutMode !== 'autopilot';
       progVideo.load();
       try {
         progVideo.currentTime = 0;
       } catch (_) {}
       playVideoSafely(progVideo, true);
     }
+    setMediaSyncVersion((v) => v + 1);
 
     // Silence commercial video
     const mediaVideo = sourcesMapRef.current.get('media');
@@ -1256,7 +1416,6 @@ export default function App() {
       mediaVideo.muted = true;
     }
 
-    setIsStartupCover(false);
     setPgmSourceId('external');
     setLayoutMode('full');
 
@@ -1307,44 +1466,160 @@ export default function App() {
     }
   };
 
+  // Bind fresh callbacks for PeerJS & keep Tally/Viewers synced + Ticker running
+  peerActionsRef.current = {
+    onPlayClipOnAir: handlePlayClipOnAir,
+    onDirectPlayScheduleItem: handleDirectPlayScheduleItem,
+    onExecuteCut: handleExecuteCut,
+  };
+
+  useEffect(() => {
+    sendMasterSyncState();
+    viewerConnsRef.current.forEach((conn) => {
+      if (conn.open) {
+        conn.send({
+          type: 'VIEWER_STATE_SYNC',
+          pgmSourceId,
+          lowerThird,
+          tickerText: fullTickerText,
+        });
+      }
+    });
+  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, lowerThird, fullTickerText, currentlyPlayingItemId, activeClipId]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTickerOffset((prev) => (prev > 2800 ? -200 : prev + 1.8));
+    }, 30);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Real-time Audio Mixer Routing (PGM vs PVW Headphones Cue + Per-channel volume/mute/solo + Pause idle decoders)
+  useEffect(() => {
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
+
+    const masterCh = audioChannels.find((c) => c.id === 'master');
+    const masterMuted = masterCh?.muted ?? false;
+    const masterVol = masterCh ? masterCh.volume : 1;
+    const soloCh = audioChannels.find((c) => c.id !== 'master' && c.solo);
+
+    sourcesMapRef.current.forEach((video, id) => {
+      if (!video) return;
+
+      const isActiveInLayout =
+        id === pgmSourceId ||
+        id === pvwSourceId ||
+        (layoutMode !== 'full' && id === pipSourceId);
+
+      // Pause idle file/HLS videos (keep WebRTC srcObject streams always live)
+      if (!video.srcObject && video.getAttribute('src')) {
+        if (!isActiveInLayout && !video.paused) {
+          video.pause();
+        } else if (isActiveInLayout && video.paused && !video.ended) {
+          video.play().catch(() => {});
+        }
+      }
+
+      const effectiveBusId: SourceId = id === 'pvw_deck' && pvwQueuedMeta ? pvwQueuedMeta.targetBus : id;
+      const chState = audioChannels.find((c) => c.id === effectiveBusId);
+      const chVol = chState ? chState.volume : 1;
+      const chMuted = chState ? chState.muted : false;
+
+      let shouldListen = false;
+      if (isAudioUnmuted && !masterMuted) {
+        if (soloCh) {
+          shouldListen = id === soloCh.id || (id === 'pvw_deck' && pvwQueuedMeta?.targetBus === soloCh.id);
+        } else if (audioMonitorSource === 'pvw') {
+          shouldListen = id === pvwSourceId;
+        } else if (audioMonitorSource === 'pgm') {
+          const inPgm = id === pgmSourceId || (layoutMode !== 'full' && id === pipSourceId);
+          shouldListen = inPgm && !chMuted;
+        } else {
+          shouldListen = id === audioMonitorSource && !chMuted;
+        }
+      }
+
+      video.muted = !shouldListen;
+      try {
+        video.volume = Math.min(1, Math.max(0, chVol * masterVol));
+      } catch (_) {}
+    });
+  }, [
+    isReporterMode,
+    isViewerMode,
+    isBroadcastPopout,
+    isLiveOverlay,
+    authToken,
+    isAudioUnmuted,
+    audioMonitorSource,
+    audioChannels,
+    pgmSourceId,
+    pvwSourceId,
+    pipSourceId,
+    layoutMode,
+    pvwQueuedMeta,
+    mediaSyncVersion,
+  ]);
+
+  // Broadcast Hotkeys ([1-4] PGM, [Shift+1-4] PVW, [Space]/[A] Cut, [C] Commercial, [P] Wait Plate)
+  useEffect(() => {
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
+
+    const codeToSource: Record<string, SourceId> = {
+      Digit1: 'cam1',
+      Digit2: 'cam2',
+      Digit3: 'external',
+      Digit4: 'media',
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (codeToSource[e.code]) {
+        e.preventDefault();
+        const src = codeToSource[e.code];
+        if (e.shiftKey) {
+          setPvwSourceId(src);
+        } else {
+          handleSelectPgmAndGoLive(src);
+        }
+        return;
+      }
+
+      if (e.code === 'Space' || e.code === 'KeyA') {
+        e.preventDefault();
+        peerActionsRef.current.onExecuteCut();
+      } else if (e.code === 'KeyC') {
+        e.preventDefault();
+        const firstClip = peerContextRef.current.mediaClips[0];
+        if (firstClip) peerActionsRef.current.onPlayClipOnAir(firstClip);
+      } else if (e.code === 'KeyP') {
+        e.preventDefault();
+        setIsPanicMode((prev) => !prev);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay, authToken]);
+
   // Keep video onended handlers bound to fresh state via refs (prevents stale closures)
   useEffect(() => {
     onProgEndedRef.current = () => {
-      if (playoutMode === 'loop' || (playoutMode as string) === 'autopilot') {
+      if (playoutMode === 'autopilot') {
         if (currentlyPlayingItemId) {
           handlePlayNextInSequence(currentlyPlayingItemId, currentlyPlayingClipId || undefined);
-        } else {
-          const nextIdx = (activeTravelSlotIndex + 1) % DEFAULT_TRAVEL_PLAYLIST.length;
-          setActiveTravelSlotIndex(nextIdx);
-          const nextSlot = DEFAULT_TRAVEL_PLAYLIST[nextIdx];
-          const extVideo = sourcesMapRef.current.get('external');
-          if (extVideo && nextSlot) {
-            try {
-              localStorage.setItem('SEGUROSFLY_tv_active_prog_url', nextSlot.mediaUrl);
-            } catch (_) {}
-            extVideo.src = nextSlot.mediaUrl;
-            extVideo.loop = false;
-            extVideo.load();
-            const wantSound =
-              isAudioUnmuted &&
-              ((!isStartupCover && pgmSourceId === 'external') ||
-                audioMonitorSource === 'pvw' ||
-                audioMonitorSource === 'external');
-            playVideoSafely(extVideo, wantSound);
-
-            if (!isStartupCover && pgmSourceId === 'external') {
-              setLowerThird({
-                enabled: true,
-                title: nextSlot.title,
-                subtitle: `AUSPICIA: ${nextSlot.sponsor} • BUCLE ${nextSlot.index}/5 EN VIVO`,
-                location: `${nextSlot.destination} • +190 PAÍSES`,
-                theme: 'SEGUROSFLY',
-                priceTag: 'DESDE USD $0.99/DIA',
-                whatsapp: '+1 936 548 6775',
-                maskHeight: 'tall_broadcast',
-              });
-            }
-          }
+        } else if (scheduleItems.length > 0) {
+          handleDirectPlayScheduleItem(scheduleItems[0]);
         }
       } else if (autoReturnToStudio) {
         setPgmSourceId('cam1');
@@ -1372,7 +1647,7 @@ export default function App() {
 
   // Automated Playout Engine (Triggers scheduled program on-air when system clock hits scheduled time)
   useEffect(() => {
-    if ((playoutMode as string) !== 'autopilot') return;
+    if (playoutMode !== 'autopilot') return;
 
     const timer = setInterval(() => {
       const d = new Date();
@@ -1437,8 +1712,6 @@ export default function App() {
           lowerThird,
           tickerText: fullTickerText,
           showBugLogo,
-          isStartupCover,
-          activeTravelSlot,
           currentChannel,
           mediaUrl: currentMediaUrl,
           progUrl: currentProgUrl,
@@ -1457,46 +1730,93 @@ export default function App() {
     return () => {
       if (bc) bc.close();
     };
-  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, lowerThird, fullTickerText, showBugLogo, isStartupCover, activeTravelSlot, currentChannel, currentlyPlayingItemId, activeClipId]);
+  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, lowerThird, fullTickerText, showBugLogo, currentChannel, currentlyPlayingItemId, activeClipId, mediaSyncVersion]);
 
   // If in live public viewer mode (opened on phone or web to watch what the world sees)
   if (isViewerMode) {
     return (
-      <LiveViewerView
-        roomId={roomId}
-        onSwitchToStudio={() => {
-          setIsViewerMode(false);
-          const u = new URL(window.location.href);
-          u.searchParams.delete('mode');
-          window.history.pushState({}, '', u.toString());
-        }}
-      />
+      <>
+        <LiveViewerView
+          roomId={roomId}
+          onSwitchToStudio={() => {
+            setIsViewerMode(false);
+            const u = new URL(window.location.href);
+            u.searchParams.delete('mode');
+            window.history.pushState({}, '', u.toString());
+          }}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
   // If in reporter mode (opened from QR or URL parameter on phone)
   if (isReporterMode) {
     return (
-      <MobileReporterView
-        roomId={roomId}
-        onSwitchToStudio={() => {
-          setIsReporterMode(false);
-          const u = new URL(window.location.href);
-          u.searchParams.delete('mode');
-          window.history.pushState({}, '', u.toString());
-        }}
-      />
+      <>
+        <MobileReporterView
+          roomId={roomId}
+          authToken={authToken}
+          onSwitchToStudio={() => {
+            setIsReporterMode(false);
+            const u = new URL(window.location.href);
+            u.searchParams.delete('mode');
+            window.history.pushState({}, '', u.toString());
+          }}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
   // If in clean broadcast output mode (independent 16:9 TV screen)
   if (isBroadcastPopout) {
-    return <CleanBroadcastPopoutView />;
+    return (
+      <>
+        <CleanBroadcastPopoutView />
+        <OfflineIndicator />
+      </>
+    );
   }
 
   // If in independent live graphic overlay mode
   if (isLiveOverlay) {
-    return <SegurosFlyLivingOverlay />;
+    return (
+      <>
+        <SegurosFlyLivingOverlay />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  // Master Console Authentication Gate
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-[#0b2236] flex items-center justify-center text-white text-sm font-bold">
+        Verificando consola Master SEGUROSFLY TV...
+      </div>
+    );
+  }
+
+  if (!authToken) {
+    return (
+      <>
+        <MasterAuthGate
+          needsSetup={authNeedsSetup}
+          onAuthenticated={(token) => {
+            setAuthNeedsSetup(false);
+            setAuthToken(token);
+          }}
+          onOpenViewerMode={() => {
+            setIsViewerMode(true);
+            const u = new URL(window.location.href);
+            u.searchParams.set('mode', 'viewer');
+            window.history.pushState({}, '', u.toString());
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
   }
 
   return (
@@ -1510,6 +1830,8 @@ export default function App() {
         isLive={true}
         isAudioUnmuted={isAudioUnmuted}
         onToggleAudioUnmute={handleToggleAudioUnmute}
+        onOpenLogs={handleFetchServerLogs}
+        onLogout={() => setAuthToken(null)}
       />
 
       <main className="flex-1 max-w-[1720px] w-full mx-auto px-3 sm:px-5 py-3">
@@ -1533,13 +1855,13 @@ export default function App() {
           </div>
         )}
 
-        {/* 50% / 50% SPLIT LAYOUT: LEFT SIDE (CONTROLS & MODULES) + RIGHT SIDE (PERSISTENT STICKY DOCK) */}
+        {/* RESPONSIVE SPLIT LAYOUT: MONITORS FIRST ON MOBILE/TABLET, SIDE-BY-SIDE 50/50 ON PC/LAPTOP */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start my-2">
           
           {/* ========================================================================= */}
-          {/* LADO IZQUIERDO (50% / 6 COLS): MATRIZ Y PANELES OPERATIVOS                */}
+          {/* LADO IZQUIERDO EN PC (ORDER 2 EN MÓVIL/TABLET): MATRIZ Y PANELES          */}
           {/* ========================================================================= */}
-          <div className="lg:col-span-6 flex flex-col gap-4 text-center">
+          <div className="lg:col-span-6 order-2 lg:order-1 flex flex-col gap-4 text-center">
             
             {/* 1. MASTER MULTIVIEWER (MATRIZ DE FUENTES CAM 1, CAM 2, SEÑAL 3, MEDIA 4) */}
             <Multiviewer
@@ -1554,8 +1876,20 @@ export default function App() {
               showBugLogo={isGraphicsActive}
               selectedExternalChannel={externalChannel}
               currentChannelName={currentChannel.name}
+              scheduleItems={scheduleItems}
+              mediaClips={mediaClips}
+              pvwQueuedMeta={pvwQueuedMeta}
               onChangeExternalChannel={loadExternalStream}
               onConnectCustomExternalUrl={handleConnectCustomExternalUrl}
+              onCueCustomExternalUrl={(url) =>
+                handleCuePreviewVideo({
+                  url,
+                  title: 'STREAM / VIDEO EXTERNO EN PREVIA',
+                  category: 'STREAM EN VIVO',
+                  targetBus: 'external',
+                })
+              }
+              onCuePreviewVideo={handleCuePreviewVideo}
               onSelectPvw={setPvwSourceId}
               onSelectPgm={handleSelectPgmAndGoLive}
               onOpenMobileModal={() => setIsMobileModalOpen(true)}
@@ -1569,8 +1903,12 @@ export default function App() {
               pvwSourceId={pvwSourceId}
               layoutMode={layoutMode}
               pipSourceId={pipSourceId}
+              isPanicMode={isPanicMode}
+              playoutMode={playoutMode}
+              autoReturnToStudio={autoReturnToStudio}
               isPhoneConnected={isPhoneConnected}
               reporterName={mobileReporterName}
+              pvwQueuedMeta={pvwQueuedMeta}
               onOpenMobileModal={() => setIsMobileModalOpen(true)}
               onSelectPvw={setPvwSourceId}
               onSelectPgm={handleSelectPgmAndGoLive}
@@ -1578,8 +1916,13 @@ export default function App() {
               onSetLayoutMode={setLayoutMode}
               onExecuteCut={handleExecuteCut}
               onExecuteAuto={handleExecuteCut}
+              onTogglePanicMode={() => setIsPanicMode((prev) => !prev)}
+              onTogglePlayoutMode={() =>
+                setPlayoutMode((prev) => (prev === 'autopilot' ? 'manual' : 'autopilot'))
+              }
+              onToggleAutoReturn={() => setAutoReturnToStudio((prev) => !prev)}
               onTriggerCommercialBreak={() => {
-                const clip = mediaClips[0] || INITIAL_MEDIA_CLIPS[0];
+                const clip = mediaClips[0];
                 if (clip) handlePlayClipOnAir(clip);
               }}
             />
@@ -1698,7 +2041,23 @@ export default function App() {
 
             {/* 5. MÓDULO ÚNICO: PARRILLA & VIDEOTECA MAESTRA CON GESTIÓN LIBRE DÍA A DÍA */}
             <UnifiedBroadcastScheduleManager
-              onScheduleUpdated={(items) => setScheduleItems(items)}
+              onScheduleUpdated={(items) => {
+                setScheduleItems(items);
+                const extVideo = sourcesMapRef.current.get('external');
+                if (extVideo && !extVideo.getAttribute('src') && !extVideo.srcObject) {
+                  const firstUrl = sanitizeMediaUrl(
+                    items[0]?.mediaUrl || items[0]?.items?.[0]?.mediaUrl,
+                    1
+                  );
+                  if (firstUrl) {
+                    extVideo.src = firstUrl;
+                    extVideo.loop = playoutMode !== 'autopilot';
+                    extVideo.load();
+                    playVideoSafely(extVideo, false);
+                    setMediaSyncVersion((v) => v + 1);
+                  }
+                }
+              }}
               onPlayDirectVideo={(url, title, sponsor, category, itemId) => {
                 const extVideo = sourcesMapRef.current.get('external');
                 const mediaVideo = sourcesMapRef.current.get('media');
@@ -1714,16 +2073,14 @@ export default function App() {
 
                 if (extVideo) {
                   extVideo.src = url;
-                  extVideo.loop = false;
+                  extVideo.loop = playoutMode !== 'autopilot';
                   extVideo.load();
                   try {
                     extVideo.currentTime = 0;
                   } catch (_) {}
                   playVideoSafely(extVideo, true);
                 }
-                const matchedIdx = DEFAULT_TRAVEL_PLAYLIST.findIndex((s) => s.mediaUrl === url || s.id === itemId);
-                if (matchedIdx !== -1) setActiveTravelSlotIndex(matchedIdx);
-                setIsStartupCover(false);
+                setMediaSyncVersion((v) => v + 1);
                 setPgmSourceId('external');
                 setLayoutMode('full');
                 setAudioChannels((prev) =>
@@ -1740,12 +2097,21 @@ export default function App() {
                   maskHeight: 'tall_broadcast',
                 });
               }}
+              onCuePreviewVideo={(url, title, sponsor, category, itemId) =>
+                handleCuePreviewVideo({
+                  url,
+                  title,
+                  sponsor,
+                  category,
+                  itemId,
+                  targetBus: 'external',
+                })
+              }
               currentlyPlayingVideoId={currentlyPlayingItemId}
-              activeLoopSlotId={activeTravelSlot.id}
-              onStartFullLoopOnAir={() => handleSelectTravelLoopSlot(0, true)}
+              cuedPreviewVideoId={pvwSourceId === 'pvw_deck' ? pvwQueuedMeta?.itemId || null : null}
               playoutMode={playoutMode}
               onTogglePlayoutMode={() =>
-                setPlayoutMode((prev) => (prev === 'loop' ? 'manual' : 'loop'))
+                setPlayoutMode((prev) => (prev === 'autopilot' ? 'manual' : 'autopilot'))
               }
             />
 
@@ -1780,19 +2146,29 @@ export default function App() {
             <MediaPoolManager
               clips={mediaClips}
               activeClipId={activeClipId ?? undefined}
+              cuedClipId={pvwSourceId === 'pvw_deck' ? pvwQueuedMeta?.clipId : undefined}
               autoReturnToStudio={autoReturnToStudio}
               onToggleAutoReturn={() => setAutoReturnToStudio(!autoReturnToStudio)}
               onAddClip={(clip) => setMediaClips([...mediaClips, clip])}
               onRemoveClip={(id) => setMediaClips(mediaClips.filter((c) => c.id !== id))}
               onPlayClipOnAir={handlePlayClipOnAir}
+              onCueClipPreview={(clip) =>
+                handleCuePreviewVideo({
+                  url: clip.url,
+                  title: clip.title,
+                  sponsor: clip.sponsor,
+                  category: clip.category,
+                  clipId: clip.id,
+                  targetBus: 'media',
+                })
+              }
             />
           </div>
 
           {/* ========================================================================= */}
-          {/* LADO DERECHO (50% / 6 COLS): MONITORES FLOTANTES STICKY                   */}
-          {/* QUE ACOMPAÑAN TODO EL SCROLL DE OPERACIÓN                                 */}
+          {/* MONITORES PGM/PVW: ARRIBA EN MÓVIL/TABLET (ORDER 1), STICKY DERECHA EN PC */}
           {/* ========================================================================= */}
-          <div className="lg:col-span-6 sticky top-2 self-start flex flex-col gap-3 z-30">
+          <div className="lg:col-span-6 order-1 lg:order-2 lg:sticky lg:top-2 self-start flex flex-col gap-3 z-30">
             <FloatingMcrDock
               pgmSourceId={pgmSourceId}
               pvwSourceId={pvwSourceId}
@@ -1803,14 +2179,11 @@ export default function App() {
               tickerText={fullTickerText}
               tickerOffset={tickerOffset}
               showBugLogo={isGraphicsActive}
-              isStartupCover={isStartupCover}
-              onToggleStartupCover={() => setIsStartupCover((prev) => !prev)}
-              activeTravelSlot={activeTravelSlot}
-              playoutMode={playoutMode}
-              onTogglePlayoutMode={() =>
-                setPlayoutMode((prev) => (prev === 'loop' ? 'manual' : 'loop'))
-              }
-              onSelectTravelLoopSlot={handleSelectTravelLoopSlot}
+              isPanicMode={isPanicMode}
+              pvwQueuedMeta={pvwQueuedMeta}
+              scheduleItems={scheduleItems}
+              mediaClips={mediaClips}
+              onCuePreviewVideo={handleCuePreviewVideo}
               audioMonitorSource={audioMonitorSource}
               onSelectAudioMonitorSource={setAudioMonitorSource}
               isAudioUnmuted={isAudioUnmuted}
@@ -1818,6 +2191,7 @@ export default function App() {
               onExecuteCut={handleExecuteCut}
               onOpenViewerModal={() => setIsViewerModalOpen(true)}
               viewerCount={viewerCount}
+              roomId={roomId}
               onPgmCanvasMount={(el) => {
                 pgmCanvasElRef.current = el;
               }}
@@ -1867,6 +2241,7 @@ export default function App() {
         isPhoneConnected={isPhoneConnected}
         reporterName={mobileReporterName}
         roomId={roomId}
+        authToken={authToken}
         onChangeRoomId={(newRoom) => {
           setRoomId(newRoom);
           try {
@@ -1881,10 +2256,6 @@ export default function App() {
         onClose={() => setIsViewerModalOpen(false)}
         roomId={roomId}
         viewerCount={viewerCount}
-        isStartupCover={isStartupCover}
-        onGoLiveNow={() => {
-          handleExecuteCut();
-        }}
       />
 
       {/* Clean Broadcast Output Modal */}
@@ -1899,13 +2270,63 @@ export default function App() {
         lowerThird={lowerThird}
         tickerText={fullTickerText}
         tickerOffset={tickerOffset}
-        showBugLogo={true}
-        isStartupCover={isStartupCover}
-        activeTravelSlot={activeTravelSlot}
+        showBugLogo={isGraphicsActive}
+        isPanicMode={isPanicMode}
         isAudioUnmuted={isAudioUnmuted}
         onToggleAudioUnmute={handleToggleAudioUnmute}
         onOpenViewerModal={() => setIsViewerModalOpen(true)}
+        roomId={roomId}
       />
+
+      {/* Persistent Server Logs Modal */}
+      {isLogsModalOpen && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[#123550] border-2 border-[#F8B133] rounded-2xl max-w-3xl w-full p-5 shadow-2xl text-white flex flex-col max-h-[85vh]">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#F8B133] uppercase">
+                  Registro Persistente del Servidor (logs/segurosfly-tv.log)
+                </h2>
+                <p className="text-xs text-slate-300">
+                  Últimos eventos registrados en disco con rotación automática de archivos
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleFetchServerLogs}
+                  className="px-3 py-1.5 rounded-xl bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] font-extrabold text-xs cursor-pointer"
+                >
+                  Actualizar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsLogsModalOpen(false)}
+                  className="px-3 py-1.5 rounded-xl bg-[#0b2236] hover:bg-[#1a496d] text-white border border-[#35648c] font-bold text-xs cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto bg-[#071624] border border-[#254e73] rounded-xl p-3 font-mono text-xs text-emerald-300 space-y-1">
+              {isLoadingLogs ? (
+                <div className="text-slate-300">Cargando logs del servidor...</div>
+              ) : serverLogs.length === 0 ? (
+                <div className="text-slate-300">No hay registros disponibles todavía.</div>
+              ) : (
+                serverLogs.map((line, i) => (
+                  <div key={i} className="break-all leading-relaxed">
+                    {line}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <OfflineIndicator />
     </div>
   );
 }

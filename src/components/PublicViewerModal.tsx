@@ -9,7 +9,6 @@ import {
   Radio,
   Smartphone,
   Users,
-  Zap,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 
@@ -18,8 +17,6 @@ interface PublicViewerModalProps {
   onClose: () => void;
   roomId: string;
   viewerCount: number;
-  isStartupCover: boolean;
-  onGoLiveNow: () => void;
 }
 
 export const PublicViewerModal: React.FC<PublicViewerModalProps> = ({
@@ -27,8 +24,6 @@ export const PublicViewerModal: React.FC<PublicViewerModalProps> = ({
   onClose,
   roomId,
   viewerCount,
-  isStartupCover,
-  onGoLiveNow,
 }) => {
   const [copied, setCopied] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
@@ -92,37 +87,12 @@ export const PublicViewerModal: React.FC<PublicViewerModalProps> = ({
           </span>
         </div>
 
-        {/* Status / Go Live Prompt */}
-        <div
-          className={`p-3.5 rounded-xl border mb-4 flex flex-wrap items-center justify-between gap-3 ${
-            isStartupCover
-              ? 'bg-[#0b2236] border-[#F8B133]'
-              : 'bg-emerald-900/40 border-emerald-400'
-          }`}
-        >
+        {/* Live Status */}
+        <div className="p-3.5 rounded-xl border mb-4 flex flex-wrap items-center justify-between gap-3 bg-emerald-900/40 border-emerald-400">
           <div className="inline-flex items-center gap-2 text-sm font-bold text-white">
-            <Radio
-              className={`w-4 h-4 shrink-0 ${
-                isStartupCover ? 'text-[#F8B133]' : 'text-red-400 animate-ping'
-              }`}
-            />
-            <span>
-              {isStartupCover
-                ? 'El Master muestra la Carátula Oficial de Inicio.'
-                : 'Emisión Al Aire activa en el Master (PGM).'}
-            </span>
+            <Radio className="w-4 h-4 shrink-0 text-red-400 animate-ping" />
+            <span>Emisión Al Aire activa en el Master (PGM).</span>
           </div>
-
-          {isStartupCover && (
-            <button
-              type="button"
-              onClick={onGoLiveNow}
-              className="bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] font-extrabold text-[13px] px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5 shadow cursor-pointer"
-            >
-              <Zap className="w-4 h-4" />
-              <span>Sacar Al Aire Ahora</span>
-            </button>
-          )}
         </div>
 
         {/* QR Box */}
@@ -147,7 +117,7 @@ export const PublicViewerModal: React.FC<PublicViewerModalProps> = ({
               <span>Abre este QR en tu teléfono</span>
             </span>
             <p className="text-slate-100 text-[13px] leading-relaxed">
-              Escanea el código desde cualquier celular para ver exactamente la señal que sale al mundo: primero la Carátula de Inicio y al pulsar <strong className="text-[#F8B133]">AL AIRE</strong>, la transmisión completa con zócalos y videos.
+              Escanea el código desde cualquier celular para ver exactamente la señal que sale al mundo desde la pantalla Master (PGM) con zócalos y videos en vivo.
             </p>
             <button
               type="button"

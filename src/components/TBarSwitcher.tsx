@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Sliders, Zap, Film, Layers, Play, Split, Maximize2, AlertTriangle, Clock, Radio, RotateCcw, Smartphone } from 'lucide-react';
-import { SourceId, LayoutMode, PlayoutMode } from '../types';
+import { SourceId, LayoutMode, PlayoutMode, QueuedPreviewItem } from '../types';
 
 interface TBarSwitcherProps {
   pvwSourceId: SourceId;
@@ -13,6 +13,7 @@ interface TBarSwitcherProps {
   autoReturnToStudio?: boolean;
   isPhoneConnected?: boolean;
   reporterName?: string;
+  pvwQueuedMeta?: QueuedPreviewItem | null;
   onSelectPvw: (id: SourceId) => void;
   onSelectPgm: (id: SourceId) => void;
   onSelectPip: (id: SourceId) => void;
@@ -35,6 +36,7 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
   playoutMode = 'manual',
   autoReturnToStudio = true,
   isPhoneConnected = false,
+  pvwQueuedMeta = null,
   onSelectPvw,
   onSelectPgm,
   onSetLayoutMode,
@@ -263,6 +265,14 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
               </div>
               <span className="text-[13px] text-slate-200 font-bold">ATAJOS: [Shift + 1-4]</span>
             </div>
+            {pvwSourceId === 'pvw_deck' && pvwQueuedMeta && (
+              <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-950/70 border border-emerald-400/70 flex items-center justify-between gap-2 text-left text-[13px]">
+                <span className="text-emerald-300 font-extrabold truncate">
+                  PREPARADO EN PREVIA: {pvwQueuedMeta.title}
+                </span>
+                <span className="text-white font-bold shrink-0">Pulsa [ESPACIO] o CORTE</span>
+              </div>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {sourcesList.map((src) => {
                 const isActive = pvwSourceId === src.id;

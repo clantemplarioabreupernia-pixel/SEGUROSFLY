@@ -24,13 +24,21 @@ import { LowerThirdConfig } from '../types';
 
 interface MobileReporterViewProps {
   roomId?: string;
+  authToken?: string | null;
   onSwitchToStudio?: () => void;
 }
 
 export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
   roomId: propRoomId,
+  authToken,
   onSwitchToStudio,
 }) => {
+  const [reporterToken] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('rt') || '';
+    }
+    return '';
+  });
   const [currentRoomId, setCurrentRoomId] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       const p = new URLSearchParams(window.location.search);
@@ -85,7 +93,8 @@ export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
     maskHeight: 'tall_broadcast',
   });
   const [pocketLogoActive] = useState(true);
-  const [pocketActiveVideoUrl] = useState('/media-segurosfly/viaje-1.mp4');
+  const [pocketProgramUrl, setPocketProgramUrl] = useState('');
+  const [pocketCommercialUrl, setPocketCommercialUrl] = useState('');
   const [spotCountdown, setSpotCountdown] = useState(0);
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -275,15 +284,20 @@ export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
 
       heartbeatInterval = setInterval(async () => {
         try {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (authToken) {
+            headers.Authorization = `Bearer ${authToken}`;
+          }
           const res = await fetch('/api/webrtc/reporter-heartbeat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({
               roomId: currentRoomId,
               reporterPeerId: myReporterId,
               reporterName,
               reporterLocation,
               isTransmitting: !!currentStream,
+              reporterToken: reporterToken || undefined,
             }),
           });
           const data = await res.json();
@@ -379,6 +393,8 @@ export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
             state?: 'pgm' | 'pvw' | 'standby';
             tallyState?: 'pgm' | 'pvw' | 'standby';
             lowerThird?: LowerThirdConfig;
+            programUrl?: string;
+            commercialUrl?: string;
             text?: string;
           };
           if (msg.type === 'TALLY_UPDATE' && msg.state) {
@@ -386,6 +402,12 @@ export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
           } else if (msg.type === 'MASTER_STATE_SYNC') {
             if (msg.tallyState) setTallyState(msg.tallyState);
             if (msg.lowerThird) setPocketLowerThird(msg.lowerThird);
+            if (msg.programUrl && !msg.programUrl.includes('/media-segurosfly/viaje-')) {
+              setPocketProgramUrl(msg.programUrl);
+            }
+            if (msg.commercialUrl && !msg.commercialUrl.includes('/media-segurosfly/viaje-')) {
+              setPocketCommercialUrl(msg.commercialUrl);
+            }
           } else if (msg.type === 'STUDIO_MESSAGE' && msg.text) {
             setStudioMessage(msg.text);
             setTimeout(() => setStudioMessage(''), 8000);
@@ -409,10 +431,14 @@ export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
         // ignore
       }
     } else {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
       fetch('/api/webrtc/relay', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomId: currentRoomId, payload }),
+        headers,
+        body: JSON.stringify({ roomId: currentRoomId, reporterToken, payload }),
       }).catch(() => {});
     }
   };
@@ -498,10 +524,12 @@ export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
 
       {/* 2. MAIN VIDEO VIEWFINDER */}
       <div className="absolute inset-0 z-0 bg-[#071624] flex items-center justify-center">
-        {mobileMode === 'pocket_master' && pocketActiveSource !== 'live_cam' ? (
+        {mobileMode === 'pocket_master' &&
+        pocketActiveSource !== 'live_cam' &&
+        (pocketActiveSource === 'commercial' ? pocketCommercialUrl : pocketProgramUrl) ? (
           <video
             ref={programVideoRef}
-            src={pocketActiveVideoUrl}
+            src={pocketActiveSource === 'commercial' ? pocketCommercialUrl : pocketProgramUrl}
             preload="metadata"
             autoPlay
             playsInline

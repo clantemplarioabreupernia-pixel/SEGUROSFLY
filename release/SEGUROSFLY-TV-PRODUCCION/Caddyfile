@@ -1,0 +1,11 @@
+# SEGUROSFLY TV — Configuración HTTPS Automática (TLS con Let's Encrypt)
+# Reemplaza "tv.tudominio.com" por tu dominio real apuntando al servidor VPS/Nube.
+# En producción HTTPS, las cámaras móviles (WebRTC) e instalación PWA en PC/Tablet/Celular quedan 100% habilitadas.
+
+{$DOMAIN:localhost} {
+	encode gzip zstd
+	reverse_proxy segurosfly-tv:3000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

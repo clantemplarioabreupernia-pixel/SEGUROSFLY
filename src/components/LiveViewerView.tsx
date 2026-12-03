@@ -12,8 +12,8 @@ import {
   Wifi,
 } from 'lucide-react';
 import { SegurosFlyLogo } from './SegurosFlyLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 import { LowerThirdConfig } from '../types';
-import { ActiveTravelSlotInfo } from '../utils/canvasRenderer';
 
 interface LiveViewerViewProps {
   roomId: string;
@@ -22,12 +22,10 @@ interface LiveViewerViewProps {
 
 interface ViewerSyncPayload {
   type: 'VIEWER_STATE_SYNC';
-  isStartupCover: boolean;
   isPanicMode?: boolean;
   pgmSourceId?: string;
   lowerThird?: LowerThirdConfig;
   tickerText?: string;
-  activeTravelSlot?: ActiveTravelSlotInfo | null;
 }
 
 export const LiveViewerView: React.FC<LiveViewerViewProps> = ({
@@ -46,7 +44,6 @@ export const LiveViewerView: React.FC<LiveViewerViewProps> = ({
   const [reconnectTick, setReconnectTick] = useState(0);
   const [syncState, setSyncState] = useState<ViewerSyncPayload>({
     type: 'VIEWER_STATE_SYNC',
-    isStartupCover: true,
   });
 
   useEffect(() => {
@@ -197,22 +194,16 @@ export const LiveViewerView: React.FC<LiveViewerViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-[13px] font-extrabold ${
-              status === 'live'
-                ? syncState.isStartupCover
-                  ? 'bg-[#123550] text-[#F8B133]'
-                  : 'bg-red-600 text-white'
-                : 'bg-slate-200 text-[#123550]'
+              status === 'live' ? 'bg-red-600 text-white' : 'bg-slate-200 text-[#123550]'
             }`}
           >
             <Radio className="w-4 h-4 animate-pulse" />
             <span>
-              {status === 'live'
-                ? syncState.isStartupCover
-                  ? 'MASTER EN CARÁTULA DE INICIO'
-                  : 'SEÑAL EN VIVO • AL AIRE'
-                : 'CONECTANDO CON MASTER...'}
+              {status === 'live' ? 'SEÑAL EN VIVO • AL AIRE' : 'CONECTANDO CON MASTER...'}
             </span>
           </span>
+
+          <PWAInstallButton compact={true} />
 
           {onSwitchToStudio && (
             <button
@@ -299,13 +290,7 @@ export const LiveViewerView: React.FC<LiveViewerViewProps> = ({
           <div className="space-y-1">
             <div className="inline-flex items-center gap-2 text-[#F8B133] text-[13px] font-extrabold uppercase">
               <Tv className="w-4 h-4" />
-              <span>
-                {syncState.isStartupCover
-                  ? 'Señal en Carátula Oficial SegurosFly'
-                  : syncState.activeTravelSlot
-                  ? `Emisión Activa · Cápsula ${syncState.activeTravelSlot.index}/${syncState.activeTravelSlot.total}`
-                  : 'Emisión Activa al Aire'}
-              </span>
+              <span>Emisión Activa al Aire</span>
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white">
               {syncState.lowerThird?.title || 'SegurosFly — Más que un Seguro de Viaje'}

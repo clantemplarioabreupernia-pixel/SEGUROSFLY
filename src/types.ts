@@ -1,4 +1,14 @@
-export type SourceId = 'cam1' | 'cam2' | 'external' | 'media';
+export type SourceId = 'cam1' | 'cam2' | 'external' | 'media' | 'pvw_deck';
+
+export interface QueuedPreviewItem {
+  url: string;
+  title: string;
+  sponsor?: string;
+  category?: string;
+  itemId?: string;
+  clipId?: string;
+  targetBus: 'external' | 'media';
+}
 
 export type ChannelCategory =
   | 'TODOS'

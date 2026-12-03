@@ -40,8 +40,14 @@ export const SegurosFlyLivingOverlay: React.FC = () => {
       });
       hlsRef.current = hls;
     } else {
-      video.src = currentChannel.fallbackUrl || streamUrl;
-      video.play().catch(() => {});
+      const resolvedUrl = currentChannel.fallbackUrl || streamUrl;
+      if (resolvedUrl) {
+        video.src = resolvedUrl;
+        video.play().catch(() => {});
+      } else {
+        video.removeAttribute('src');
+        video.load();
+      }
     }
 
     return () => {

@@ -22,40 +22,10 @@ export const CURATED_CHANNELS: Channel[] = [
     name: 'SegurosFly TV // Señal Matriz 24/7',
     category: 'INSTITUCIONAL',
     description: 'Más que un seguro de viaje: volver con historias, no con sustos. Desde $0.99/día.',
-    url: '/media-segurosfly/viaje-1.mp4',
-    streamUrl: '/media-segurosfly/viaje-1.mp4',
-    fallbackUrl: '/media-segurosfly/viaje-1.mp4',
+    url: '',
+    streamUrl: '',
+    fallbackUrl: '',
     badge: '✈️ SEÑAL OFICIAL',
     country: '+190 Países',
   },
-  {
-    id: 'sf-schengen',
-    name: 'Especial Europa & Requisito Schengen',
-    category: 'GLOBAL',
-    description: 'Cumple al 100% los requisitos migratorios de Europa con emisión digital.',
-    url: '/media-segurosfly/viaje-2.mp4',
-    streamUrl: '/media-segurosfly/viaje-2.mp4',
-    fallbackUrl: '/media-segurosfly/viaje-2.mp4',
-    badge: '🇪🇺 SCHENGEN',
-    country: 'Unión Europea',
-  },
-  {
-    id: 'sf-vip',
-    name: 'Experiencia VIP // eSIM + Salas Priority Pass',
-    category: 'NOTICIAS',
-    description: 'Datos eSIM al aterrizar y salas VIP gratis si tu vuelo se demora +60 min.',
-    url: '/media-segurosfly/viaje-4.mp4',
-    streamUrl: '/media-segurosfly/viaje-4.mp4',
-    fallbackUrl: '/media-segurosfly/viaje-4.mp4',
-    badge: '💎 VIP & eSIM',
-    country: 'Global',
-  },
 ];
-
-
-
-
-
-
-
-

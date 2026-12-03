@@ -1,68 +1,29 @@
 import React, { useState } from 'react';
-import { Film, Upload, Play, Trash2, Plus, Sparkles, RotateCcw } from 'lucide-react';
-import { MediaClip, LocalSponsorSpot } from '../types';
-
-const OFFICIAL_SPONSORS_PRESETS: LocalSponsorSpot[] = [
-  {
-    id: 'spot-smart',
-    name: 'Plan Smart · Desde USD 0.99/día',
-    category: 'COMERCIAL',
-    sponsor: 'SegurosFly Smart',
-    duration: '00:20',
-    durationSeconds: 20,
-    url: '/media-segurosfly/viaje-1.mp4',
-    tagline: 'Asistencia médica internacional en +190 países.',
-  },
-  {
-    id: 'spot-schengen',
-    name: 'Plan Plus · Requisito Schengen',
-    category: 'COMERCIAL',
-    sponsor: 'SegurosFly Europa',
-    duration: '00:15',
-    durationSeconds: 15,
-    url: '/media-segurosfly/viaje-2.mp4',
-    tagline: 'Certificado migratorio Europa USD 100K.',
-  },
-  {
-    id: 'spot-vip',
-    name: 'Salas VIP Priority Pass + eSIM',
-    category: 'COMERCIAL',
-    sponsor: 'SegurosFly VIP',
-    duration: '00:25',
-    durationSeconds: 25,
-    url: '/media-segurosfly/viaje-4.mp4',
-    tagline: 'Datos móviles al aterrizar y acceso VIP por demora.',
-  },
-  {
-    id: 'spot-promo-sf',
-    name: 'Promo Institucional · SegurosFly',
-    category: 'PROMO',
-    sponsor: 'SegurosFly Oficial',
-    duration: '00:30',
-    durationSeconds: 30,
-    url: '/media-segurosfly/viaje-5.mp4',
-    tagline: 'Más que un seguro de viaje: respaldo Lloyds 24/7.',
-  },
-];
+import { Film, Upload, Play, Trash2, Plus, RotateCcw, Eye } from 'lucide-react';
+import { MediaClip } from '../types';
 
 interface MediaPoolManagerProps {
   clips?: MediaClip[];
   activeClipId?: string;
+  cuedClipId?: string;
   autoReturnToStudio?: boolean;
   onToggleAutoReturn?: () => void;
   onAddClip: (clip: MediaClip) => void;
   onRemoveClip: (id: string) => void;
   onPlayClipOnAir: (clip: MediaClip) => void;
+  onCueClipPreview?: (clip: MediaClip) => void;
 }
 
 export const MediaPoolManager: React.FC<MediaPoolManagerProps> = ({
   clips = [],
   activeClipId,
+  cuedClipId,
   autoReturnToStudio = true,
   onToggleAutoReturn,
   onAddClip,
   onRemoveClip,
   onPlayClipOnAir,
+  onCueClipPreview,
 }) => {
   const [customTitle, setCustomTitle] = useState('');
   const [customCategory, setCustomCategory] = useState<MediaClip['category']>('COMERCIAL');
@@ -105,21 +66,8 @@ export const MediaPoolManager: React.FC<MediaPoolManagerProps> = ({
     setFileUrl('');
   };
 
-  const handlePlaySponsorPreset = (spot: LocalSponsorSpot) => {
-    const clip: MediaClip = {
-      id: spot.id,
-      title: spot.name,
-      duration: spot.duration,
-      durationSeconds: spot.durationSeconds,
-      url: spot.url,
-      category: spot.category as MediaClip['category'],
-      sponsor: spot.sponsor,
-    };
-    onPlayClipOnAir(clip);
-  };
-
   return (
-    <div className="w-full bg-[#123550] border-2 border-[#254e73] rounded-2xl p-4 sm:p-6 my-4 shadow-xl select-none">
+    <div id="banco-comerciales" className="w-full bg-[#123550] border-2 border-[#254e73] rounded-2xl p-4 sm:p-6 my-4 shadow-xl select-none">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between pb-4 mb-5 border-b border-[#2a547a] gap-3">
         <div className="inline-flex items-center gap-3">
@@ -131,7 +79,7 @@ export const MediaPoolManager: React.FC<MediaPoolManagerProps> = ({
               Banco de Contenidos y Comerciales (Media Pool)
             </h2>
             <p className="text-[13px] text-slate-200 mt-0.5">
-              Ronda instantánea de spots oficiales SegurosFly y videoteca local
+              Videoteca local de spots comerciales y pauta en vivo
             </p>
           </div>
         </div>
@@ -159,55 +107,6 @@ export const MediaPoolManager: React.FC<MediaPoolManagerProps> = ({
         </div>
       </div>
 
-      {/* QUICK LAUNCH: SPOTS OFICIALES SEGUROSFLY */}
-      <div className="mb-5 bg-[#0b2236] p-4 rounded-2xl border border-[#2a547a]">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <span className="text-sm sm:text-base font-extrabold text-[#F8B133] uppercase inline-flex items-center gap-2">
-            <Sparkles className="w-4 h-4 shrink-0" />
-            <span>Ronda Rápida de Spots Oficiales SegurosFly</span>
-          </span>
-          <span className="text-[13px] text-slate-200 font-semibold">Lanzamiento en 1 clic</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {OFFICIAL_SPONSORS_PRESETS.map((spot) => {
-            const isSpotActive = activeClipId === spot.id;
-            return (
-              <div
-                key={spot.id}
-                className={`p-3.5 rounded-xl border text-left flex flex-col justify-between gap-2.5 transition-all ${
-                  isSpotActive
-                    ? 'bg-[#1b4a70] border-red-400 shadow-lg'
-                    : 'bg-[#123550] border-[#35648c] hover:border-[#F8B133]'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[13px] text-[#F8B133] font-extrabold uppercase truncate">
-                    {spot.sponsor}
-                  </span>
-                  <span className="text-[13px] bg-[#0b2236] text-white px-2 py-0.5 rounded-lg font-bold border border-[#2a547a] shrink-0">
-                    {spot.duration}
-                  </span>
-                </div>
-                <p className="text-[13px] text-white line-clamp-2 leading-snug">{spot.tagline}</p>
-                <button
-                  type="button"
-                  onClick={() => handlePlaySponsorPreset(spot)}
-                  className={`w-full py-2 text-[13px] font-extrabold rounded-xl inline-flex items-center justify-center gap-2 mt-1 transition-all cursor-pointer ${
-                    isSpotActive
-                      ? 'bg-red-600 text-white animate-pulse'
-                      : 'bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] shadow'
-                  }`}
-                >
-                  <Play className="w-4 h-4 fill-current shrink-0" />
-                  <span>{isSpotActive ? 'En Aire' : 'Lanzar Spot'}</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* LEFT: FILE UPLOADER & LINK FORM */}
         <div className="bg-[#0b2236] p-4 sm:p-5 rounded-2xl border border-[#2a547a] flex flex-col justify-between">
@@ -230,7 +129,7 @@ export const MediaPoolManager: React.FC<MediaPoolManagerProps> = ({
                 Haz clic o arrastra un video MP4 / WebM
               </p>
               <p className="text-[13px] text-slate-200 mt-1">
-                Spots comerciales, cápsulas de asistencia al viajero y cortinillas corporativas.
+                Spots comerciales, asistencia al viajero y cortinillas corporativas.
               </p>
             </div>
 
@@ -305,56 +204,86 @@ export const MediaPoolManager: React.FC<MediaPoolManagerProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-80 overflow-y-auto pr-1">
-            {clips.map((clip) => {
-              const isActive = clip.id === activeClipId;
-              return (
-                <div
-                  key={clip.id}
-                  className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 transition-all ${
-                    isActive
-                      ? 'bg-[#1b4a70] border-[#F8B133] shadow-lg'
-                      : 'bg-[#123550] border-[#35648c] hover:border-[#F8B133]/70'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[13px] bg-[#0b2236] text-[#F8B133] px-2.5 py-0.5 rounded-xl font-extrabold uppercase inline-block mb-1.5 border border-[#2a547a]">
-                        {clip.category}
-                      </span>
-                      <h4 className="text-sm font-extrabold text-white truncate">
-                        {clip.title}
-                      </h4>
+            {clips.length === 0 ? (
+              <div className="col-span-full py-10 px-4 text-center rounded-xl border border-dashed border-[#35648c] bg-[#123550]/60">
+                <Film className="w-8 h-8 text-[#F8B133] mx-auto mb-2 opacity-80" />
+                <p className="text-sm font-bold text-white">
+                  No hay comerciales ni videos cargados todavía.
+                </p>
+                <p className="text-[13px] text-slate-200 mt-1">
+                  Sube un archivo MP4/WebM o pega una URL en el formulario de la izquierda.
+                </p>
+              </div>
+            ) : (
+              clips.map((clip) => {
+                const isActive = clip.id === activeClipId;
+                return (
+                  <div
+                    key={clip.id}
+                    className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 transition-all ${
+                      isActive
+                        ? 'bg-[#1b4a70] border-[#F8B133] shadow-lg'
+                        : 'bg-[#123550] border-[#35648c] hover:border-[#F8B133]/70'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[13px] bg-[#0b2236] text-[#F8B133] px-2.5 py-0.5 rounded-xl font-extrabold uppercase inline-block mb-1.5 border border-[#2a547a]">
+                          {clip.category}
+                        </span>
+                        <h4 className="text-sm font-extrabold text-white truncate">
+                          {clip.title}
+                        </h4>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onRemoveClip(clip.id)}
+                        className="text-slate-300 hover:text-red-400 p-1.5 rounded-xl hover:bg-[#0b2236] cursor-pointer shrink-0"
+                        title="Eliminar clip"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onRemoveClip(clip.id)}
-                      className="text-slate-300 hover:text-red-400 p-1.5 rounded-xl hover:bg-[#0b2236] cursor-pointer shrink-0"
-                      title="Eliminar clip"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+                    <div className="flex items-center justify-between pt-2.5 border-t border-[#2a547a] gap-2 flex-wrap">
+                      <span className="text-[13px] text-slate-200 font-bold">{clip.duration}</span>
 
-                  <div className="flex items-center justify-between pt-2.5 border-t border-[#2a547a]">
-                    <span className="text-[13px] text-slate-200 font-bold">{clip.duration}</span>
+                      <div className="flex items-center gap-2">
+                        {onCueClipPreview && (
+                          <button
+                            type="button"
+                            onClick={() => onCueClipPreview(clip)}
+                            className={`px-3 py-2 text-[13px] font-extrabold rounded-xl inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+                              cuedClipId === clip.id
+                                ? 'bg-emerald-500 text-[#0b2236] border-emerald-300 shadow'
+                                : 'bg-[#0b2236] hover:bg-emerald-600 text-emerald-300 hover:text-white border-emerald-500/60'
+                            }`}
+                            title="Preparar spot en Pantalla Verde (PVW) antes de lanzar al aire"
+                          >
+                            <Eye className="w-4 h-4 shrink-0" />
+                            <span>{cuedClipId === clip.id ? 'En Previa' : 'Previa'}</span>
+                          </button>
+                        )}
 
-                    <button
-                      type="button"
-                      onClick={() => onPlayClipOnAir(clip)}
-                      className={`px-3.5 py-2 text-[13px] font-extrabold rounded-xl inline-flex items-center gap-2 transition-all cursor-pointer ${
-                        isActive
-                          ? 'bg-red-600 text-white animate-pulse shadow'
-                          : 'bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] shadow'
-                      }`}
-                    >
-                      <Play className="w-4 h-4 fill-current shrink-0" />
-                      <span>{isActive ? 'En Aire' : 'Lanzar en Aire'}</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => onPlayClipOnAir(clip)}
+                          className={`px-3.5 py-2 text-[13px] font-extrabold rounded-xl inline-flex items-center gap-2 transition-all cursor-pointer ${
+                            isActive
+                              ? 'bg-red-600 text-white animate-pulse shadow'
+                              : 'bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] shadow'
+                          }`}
+                        >
+                          <Play className="w-4 h-4 fill-current shrink-0" />
+                          <span>{isActive ? 'En Aire' : 'Lanzar en Aire'}</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </div>

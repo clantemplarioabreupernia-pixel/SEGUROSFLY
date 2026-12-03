@@ -162,6 +162,8 @@ function getSourceLabel(id: SourceId): string {
       return 'SEÑAL 3: PROGRAMACIÓN 24/7';
     case 'media':
       return 'SEÑAL 4: COMERCIALES / SPOTS';
+    case 'pvw_deck':
+      return 'PREVIA (PVW): LISTO PARA CORTE';
     default:
       return String(id).toUpperCase();
   }
@@ -221,7 +223,7 @@ function drawMiniQRCode(ctx: CanvasRenderingContext2D, x: number, y: number, siz
   ctx.restore();
 }
 
-export function drawFacetedDiamondLogo(
+export function drawSegurosFlyEmblemLogo(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -260,15 +262,6 @@ export function drawFacetedDiamondLogo(
   ctx.restore();
 }
 
-export interface ActiveTravelSlotInfo {
-  index: number;
-  total: number;
-  title: string;
-  subtitle: string;
-  destination: string;
-  fileName: string;
-}
-
 interface RenderOptions {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -283,29 +276,38 @@ interface RenderOptions {
   showBugLogo: boolean;
   stationName: string;
   isPanicMode?: boolean;
-  isStartupCover?: boolean;
-  coverSubtitle?: string;
-  activeTravelSlot?: ActiveTravelSlotInfo | null;
   commercialCountdown?: number;
   studioTimeStr?: string;
   weatherText?: string;
   showSafeAreas?: boolean;
 }
 
-const lastFrameCache = new Map<SourceId, HTMLCanvasElement>();
+const lastFrameCache = new Map<SourceId, { canvas: HTMLCanvasElement; key: string }>();
+
+function getVideoIdentityKey(video: HTMLVideoElement): string {
+  const attrSrc = video.getAttribute('src') || video.currentSrc || '';
+  if (attrSrc) return `src:${attrSrc}`;
+  if (video.srcObject) return 'stream:live';
+  return '';
+}
 
 function captureVideoFrame(sourceId: SourceId, video: HTMLVideoElement) {
   if (typeof document === 'undefined' || video.readyState < 2 || video.videoWidth <= 0) return;
-  let cached = lastFrameCache.get(sourceId);
-  if (!cached) {
-    cached = document.createElement('canvas');
+  const key = getVideoIdentityKey(video);
+  if (!key) return;
+  let entry = lastFrameCache.get(sourceId);
+  if (!entry) {
+    const cached = document.createElement('canvas');
     cached.width = 1280;
     cached.height = 720;
-    lastFrameCache.set(sourceId, cached);
+    entry = { canvas: cached, key };
+    lastFrameCache.set(sourceId, entry);
+  } else {
+    entry.key = key;
   }
-  const cctx = cached.getContext('2d');
+  const cctx = entry.canvas.getContext('2d');
   if (cctx) {
-    cctx.drawImage(video, 0, 0, cached.width, cached.height);
+    cctx.drawImage(video, 0, 0, entry.canvas.width, entry.canvas.height);
   }
 }
 
@@ -320,9 +322,6 @@ export function renderProgramCanvas(options: RenderOptions) {
     lowerThird,
     showBugLogo,
     isPanicMode = false,
-    isStartupCover = false,
-    coverSubtitle,
-    activeTravelSlot = null,
     commercialCountdown = 0,
     studioTimeStr,
     showSafeAreas = false,
@@ -334,11 +333,6 @@ export function renderProgramCanvas(options: RenderOptions) {
   ctx.fillStyle = '#091522';
   ctx.fillRect(0, 0, width, height);
 
-  if (isStartupCover) {
-    drawSegurosFlyStartupCover(ctx, width, height, studioTimeStr, coverSubtitle);
-    return;
-  }
-
   if (isPanicMode) {
     drawEmergencyPlate(ctx, width, height, studioTimeStr);
     return;
@@ -346,19 +340,31 @@ export function renderProgramCanvas(options: RenderOptions) {
 
   const primaryVideo = sourcesMap.get(pgmSourceId);
   const secondaryVideo = sourcesMap.get(pipSourceId);
+  const primaryKey = primaryVideo ? getVideoIdentityKey(primaryVideo) : '';
+
+  if (!primaryKey && lastFrameCache.has(pgmSourceId)) {
+    lastFrameCache.delete(pgmSourceId);
+  }
 
   // 1. DRAW VIDEO LAYOUT
   if (layoutMode === 'full') {
     if (primaryVideo && primaryVideo.readyState >= 2) {
       ctx.drawImage(primaryVideo, 0, 0, width, height);
       captureVideoFrame(pgmSourceId, primaryVideo);
-    } else if (lastFrameCache.has(pgmSourceId)) {
-      const cached = lastFrameCache.get(pgmSourceId)!;
+    } else if (
+      primaryVideo &&
+      primaryKey &&
+      !primaryVideo.error &&
+      lastFrameCache.get(pgmSourceId)?.key === primaryKey
+    ) {
+      const cached = lastFrameCache.get(pgmSourceId)!.canvas;
       ctx.drawImage(cached, 0, 0, width, height);
-    } else if ((pgmSourceId === 'external' || pgmSourceId === 'media') && activeTravelSlot) {
-      drawTravelDocumentaryFrame(ctx, width, height, activeTravelSlot);
     } else {
-      drawNoSignal(ctx, width, height, `SEÑAL ${pgmSourceId.toUpperCase()} SINTONIZANDO...`);
+      const standbyText =
+        pgmSourceId === 'pvw_deck'
+          ? 'PREVIA (PVW) LISTA — SELECCIONA UN VIDEO'
+          : `SEÑAL ${pgmSourceId.toUpperCase()} SINTONIZANDO...`;
+      drawNoSignal(ctx, width, height, standbyText);
     }
   } else if (layoutMode === 'split') {
     const halfWidth = width / 2;
@@ -477,7 +483,7 @@ export function renderProgramCanvas(options: RenderOptions) {
   ctx.fillStyle = stationGrad;
   ctx.fillRect(0, ribbonY, stationBadgeWidth, ribbonHeight);
 
-  drawFacetedDiamondLogo(ctx, 14, ribbonY + 24, 68, 54);
+  drawSegurosFlyEmblemLogo(ctx, 14, ribbonY + 24, 68, 54);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '900 18px "Arial Black", sans-serif';
@@ -623,7 +629,7 @@ export function renderProgramCanvas(options: RenderOptions) {
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    drawFacetedDiamondLogo(ctx, bugX + 8, bugY + 11, 38, 34);
+    drawSegurosFlyEmblemLogo(ctx, bugX + 8, bugY + 11, 38, 34);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -698,326 +704,6 @@ export function renderProgramCanvas(options: RenderOptions) {
   }
 }
 
-function drawSegurosFlyStartupCover(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  timeStr?: string,
-  coverSubtitle?: string
-) {
-  const now = Date.now();
-  const s = width / 1280;
-
-  // 1. Studio Hero Dark Backdrop (#000 -> #0c2238) matching segurosfly.com
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-  bgGrad.addColorStop(0, '#000000');
-  bgGrad.addColorStop(0.58, '#081828');
-  bgGrad.addColorStop(1, '#123550');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, width, height);
-
-  // Bottom radial studio glow (.hb-resplandor)
-  const glowGrad = ctx.createRadialGradient(
-    width * 0.5,
-    height * 1.02,
-    height * 0.05,
-    width * 0.5,
-    height * 0.92,
-    width * 0.65
-  );
-  glowGrad.addColorStop(0, 'rgba(106, 156, 217, 0.34)');
-  glowGrad.addColorStop(0.45, 'rgba(18, 53, 80, 0.72)');
-  glowGrad.addColorStop(0.75, 'rgba(18, 53, 80, 0.20)');
-  glowGrad.addColorStop(1, 'transparent');
-  ctx.fillStyle = glowGrad;
-  ctx.fillRect(0, height * 0.35, width, height * 0.65);
-
-  // 2. Signature Top LED Studio Light Bar (.hb-lampara / .hb-tubo / .hb-cono)
-  const lampLeft = width * 0.1;
-  const lampRight = width * 0.9;
-  const lampW = lampRight - lampLeft;
-  const lampY = 76 * s;
-  const lampH = 11 * s;
-
-  // Hanging cables
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-  ctx.lineWidth = Math.max(1.5, 1.5 * s);
-  ctx.beginPath();
-  ctx.moveTo(width * 0.24, 0);
-  ctx.lineTo(width * 0.24, lampY);
-  ctx.moveTo(width * 0.76, 0);
-  ctx.lineTo(width * 0.76, lampY);
-  ctx.stroke();
-
-  // Warm gold cone light beam
-  const coneGrad = ctx.createRadialGradient(
-    width * 0.5,
-    lampY + lampH,
-    10 * s,
-    width * 0.5,
-    lampY + lampH,
-    width * 0.45
-  );
-  coneGrad.addColorStop(0, 'rgba(248, 177, 51, 0.24)');
-  coneGrad.addColorStop(0.5, 'rgba(248, 177, 51, 0.08)');
-  coneGrad.addColorStop(1, 'transparent');
-  ctx.fillStyle = coneGrad;
-  ctx.fillRect(0, lampY, width, height * 0.42);
-
-  // LED Tube
-  ctx.save();
-  ctx.shadowColor = 'rgba(248, 177, 51, 0.92)';
-  ctx.shadowBlur = 28 * s;
-  const tubeGrad = ctx.createLinearGradient(lampLeft, lampY, lampLeft, lampY + lampH);
-  tubeGrad.addColorStop(0, '#fff7e3');
-  tubeGrad.addColorStop(0.35, '#ffffff');
-  tubeGrad.addColorStop(0.7, '#ffe2a1');
-  tubeGrad.addColorStop(1, '#F8B133');
-  ctx.fillStyle = tubeGrad;
-  ctx.beginPath();
-  ctx.roundRect(lampLeft, lampY, lampW, lampH, 8 * s);
-  ctx.fill();
-
-  // Shimmer travel pulse across LED bar
-  const shimmerProgress = (now % 4500) / 4500;
-  const shimmerX = lampLeft + shimmerProgress * (lampW - 140 * s);
-  const shimmerGrad = ctx.createLinearGradient(shimmerX, lampY, shimmerX + 140 * s, lampY);
-  shimmerGrad.addColorStop(0, 'transparent');
-  shimmerGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.95)');
-  shimmerGrad.addColorStop(1, 'transparent');
-  ctx.fillStyle = shimmerGrad;
-  ctx.fillRect(lampLeft, lampY, lampW, lampH);
-  ctx.restore();
-
-  // Metal end caps
-  ctx.fillStyle = '#33363f';
-  ctx.fillRect(lampLeft - 6 * s, lampY - 2 * s, 16 * s, lampH + 4 * s);
-  ctx.fillRect(lampRight - 10 * s, lampY - 2 * s, 16 * s, lampH + 4 * s);
-
-  // 3. Subtle flight path contrail & glider accent
-  const drift = Math.sin(now * 0.0012) * 8 * s;
-  ctx.save();
-  ctx.strokeStyle = 'rgba(248, 177, 51, 0.45)';
-  ctx.lineWidth = 3 * s;
-  ctx.setLineDash([10 * s, 8 * s]);
-  ctx.beginPath();
-  ctx.moveTo(width * 0.08, height * 0.72);
-  ctx.quadraticCurveTo(width * 0.52, height * 0.48, width * 0.87, height * 0.25 + drift);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Stylized plane icon at trajectory tip
-  const px = width * 0.87;
-  const py = height * 0.25 + drift;
-  ctx.translate(px, py);
-  ctx.rotate(-0.35);
-  ctx.fillStyle = '#F8B133';
-  ctx.beginPath();
-  ctx.moveTo(18 * s, 0);
-  ctx.lineTo(-14 * s, -11 * s);
-  ctx.lineTo(-8 * s, 0);
-  ctx.lineTo(-14 * s, 11 * s);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // 4. Central Brand Emblem & Headlines
-  const logoSize = 112 * s;
-  const logoX = width * 0.5 - logoSize / 2;
-  const logoY = height * 0.23;
-
-  ctx.save();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.roundRect(logoX - 10 * s, logoY - 10 * s, logoSize + 20 * s, logoSize + 20 * s, 26 * s);
-  ctx.fill();
-  ctx.strokeStyle = '#F8B133';
-  ctx.lineWidth = 3 * s;
-  ctx.stroke();
-  if (SEGUROSFLYLogoImg.complete && SEGUROSFLYLogoImg.naturalWidth > 0) {
-    ctx.drawImage(SEGUROSFLYLogoImg, logoX, logoY, logoSize, logoSize);
-  } else {
-    drawFacetedDiamondLogo(ctx, logoX, logoY, logoSize, logoSize);
-  }
-  ctx.restore();
-
-  ctx.textAlign = 'center';
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `900 ${Math.round(54 * s)}px "Arial Black", sans-serif`;
-  ctx.fillText('SEGUROSFLY TV', width * 0.5, height * 0.51);
-
-  ctx.fillStyle = '#F8B133';
-  ctx.font = `800 ${Math.round(25 * s)}px sans-serif`;
-  ctx.fillText('MÁS QUE UN SEGURO DE VIAJE — PARA VIAJAR TRANQUILO.', width * 0.5, height * 0.585);
-
-  // Metrics Bar
-  const pillW = width * 0.74;
-  const pillH = 54 * s;
-  const pillX = (width - pillW) / 2;
-  const pillY = height * 0.64;
-
-  ctx.fillStyle = 'rgba(18, 53, 80, 0.92)';
-  ctx.beginPath();
-  ctx.roundRect(pillX, pillY, pillW, pillH, 16 * s);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(248, 177, 51, 0.85)';
-  ctx.lineWidth = 2 * s;
-  ctx.stroke();
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 ${Math.round(17 * s)}px monospace`;
-  ctx.fillText(
-    '+2.900 VIAJEROS PROTEGIDOS   •   +190 PAÍSES CON COBERTURA   •   ATENCIÓN 24/7',
-    width * 0.5,
-    pillY + 34 * s
-  );
-
-  // Corporate Backing & WhatsApp
-  ctx.fillStyle = '#E2E8F0';
-  ctx.font = `700 ${Math.round(15 * s)}px sans-serif`;
-  ctx.fillText(
-    "RESPALDO KORIS GENERAL INSURANCE & LLOYD'S OF LONDON   •   WHATSAPP +1 936 548 6775",
-    width * 0.5,
-    height * 0.775
-  );
-
-  // Live Status & Clock Ribbon at Bottom
-  const footerH = 66 * s;
-  const footerY = height - footerH;
-  ctx.fillStyle = '#091b2c';
-  ctx.fillRect(0, footerY, width, footerH);
-  ctx.fillStyle = '#F8B133';
-  ctx.fillRect(0, footerY, width, 4 * s);
-
-  const pulseOn = Math.floor(now / 700) % 2 === 0;
-  ctx.fillStyle = pulseOn ? '#F8B133' : '#34d399';
-  ctx.beginPath();
-  ctx.arc(46 * s, footerY + footerH / 2, 7 * s, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 ${Math.round(16 * s)}px sans-serif`;
-  ctx.fillText(
-    coverSubtitle || 'CARÁTULA OFICIAL SEGUROSFLY TV • PANTALLA ROJA DE REVISIÓN LISTA',
-    70 * s,
-    footerY + footerH / 2 + 6 * s
-  );
-
-  const currentTime = timeStr || new Date().toLocaleTimeString('es-ES');
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#F8B133';
-  ctx.font = `900 ${Math.round(18 * s)}px monospace`;
-  ctx.fillText(`ESTUDIO ${currentTime}`, width - 36 * s, footerY + footerH / 2 + 6 * s);
-
-  ctx.textAlign = 'left';
-}
-
-function drawTravelDocumentaryFrame(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  slot: ActiveTravelSlotInfo
-) {
-  const now = Date.now();
-  const s = width / 1280;
-
-  // Cinematic travel ocean-to-navy backdrop
-  const bg = ctx.createLinearGradient(0, 0, width, height);
-  bg.addColorStop(0, '#071624');
-  bg.addColorStop(0.5, '#123550');
-  bg.addColorStop(1, '#081a2c');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
-
-  // Animated latitude/longitude travel arcs
-  ctx.save();
-  const cx = width * 0.5;
-  const cy = height * 0.43;
-  const baseR = 175 * s;
-
-  for (let i = 0; i < 3; i++) {
-    ctx.strokeStyle = i === 1 ? 'rgba(248, 177, 51, 0.35)' : 'rgba(125, 211, 252, 0.22)';
-    ctx.lineWidth = 2 * s;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, baseR, baseR * (0.38 + i * 0.26), (now * 0.00018) * (i % 2 === 0 ? 1 : -1), 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  ctx.strokeStyle = 'rgba(248, 177, 51, 0.5)';
-  ctx.lineWidth = 2.5 * s;
-  ctx.beginPath();
-  ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Orbiting flight beacon
-  const angle = (now * 0.0011) % (Math.PI * 2);
-  const bx = cx + Math.cos(angle) * baseR;
-  const by = cy + Math.sin(angle) * (baseR * 0.56);
-  ctx.fillStyle = '#F8B133';
-  ctx.beginPath();
-  ctx.arc(bx, by, 7 * s, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Broadcast Documentary Card
-  const cardW = Math.min(920 * s, width * 0.84);
-  const cardH = 260 * s;
-  const cardX = (width - cardW) / 2;
-  const cardY = (height - 108 * s - cardH) / 2;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(11, 34, 54, 0.86)';
-  ctx.beginPath();
-  ctx.roundRect(cardX, cardY, cardW, cardH, 20 * s);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(248, 177, 51, 0.88)';
-  ctx.lineWidth = 2.5 * s;
-  ctx.stroke();
-
-  ctx.textAlign = 'center';
-
-  // Slot Pill
-  const pillW = 310 * s;
-  const pillH = 34 * s;
-  ctx.fillStyle = '#F8B133';
-  ctx.beginPath();
-  ctx.roundRect(width * 0.5 - pillW / 2, cardY + 24 * s, pillW, pillH, 10 * s);
-  ctx.fill();
-
-  ctx.fillStyle = '#123550';
-  ctx.font = `900 ${Math.round(15 * s)}px monospace`;
-  ctx.fillText(
-    `CÁPSULA DE VIAJE ${slot.index} DE ${slot.total} • BUCLE 24/7`,
-    width * 0.5,
-    cardY + 46 * s
-  );
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = `900 ${Math.round(28 * s)}px "Arial Black", sans-serif`;
-  ctx.fillText(slot.title, width * 0.5, cardY + 104 * s);
-
-  ctx.fillStyle = '#F8B133';
-  ctx.font = `800 ${Math.round(18 * s)}px sans-serif`;
-  ctx.fillText(slot.destination, width * 0.5, cardY + 144 * s);
-
-  ctx.fillStyle = '#E2E8F0';
-  ctx.font = `700 ${Math.round(14 * s)}px monospace`;
-  ctx.fillText(slot.subtitle, width * 0.5, cardY + 184 * s);
-
-  ctx.fillStyle = '#94A3B8';
-  ctx.font = `700 ${Math.round(13 * s)}px monospace`;
-  ctx.fillText(
-    `FUENTE EN PARRILLA: /media-segurosfly/${slot.fileName}`,
-    width * 0.5,
-    cardY + 224 * s
-  );
-
-  ctx.textAlign = 'left';
-  ctx.restore();
-}
-
 function drawEmergencyPlate(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -1064,7 +750,7 @@ function drawEmergencyPlate(
   ctx.textAlign = 'center';
   ctx.fillText('SEGUROSFLY TV // SEÑAL EN ESPERA DE PROGRAMA', width / 2, cardY + 34);
 
-  drawFacetedDiamondLogo(ctx, width / 2 - 46, cardY + 68, 92, 76);
+  drawSegurosFlyEmblemLogo(ctx, width / 2 - 46, cardY + 68, 92, 76);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = 'bold 21px sans-serif';

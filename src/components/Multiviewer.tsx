@@ -1,15 +1,22 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Camera,
   Smartphone,
   Globe,
   Film,
   Radio,
-  Plus,
-  Check,
+  FolderOpen,
+  Eye,
   X,
 } from 'lucide-react';
-import { SourceId, LayoutMode, LowerThirdConfig } from '../types';
+import {
+  SourceId,
+  LayoutMode,
+  LowerThirdConfig,
+  ScheduleItem,
+  MediaClip,
+  QueuedPreviewItem,
+} from '../types';
 
 interface MultiviewerProps {
   pgmSourceId: SourceId;
@@ -23,8 +30,13 @@ interface MultiviewerProps {
   showBugLogo: boolean;
   selectedExternalChannel?: string;
   currentChannelName?: string;
+  scheduleItems?: ScheduleItem[];
+  mediaClips?: MediaClip[];
+  pvwQueuedMeta?: QueuedPreviewItem | null;
   onChangeExternalChannel?: (channelId: string) => void;
   onConnectCustomExternalUrl?: (url: string) => void;
+  onCueCustomExternalUrl?: (url: string) => void;
+  onCuePreviewVideo?: (queued: QueuedPreviewItem) => void;
   onSelectPvw: (id: SourceId) => void;
   onSelectPgm: (id: SourceId) => void;
   onOpenMobileModal: () => void;
@@ -35,15 +47,51 @@ interface MultiviewerProps {
 export const Multiviewer: React.FC<MultiviewerProps> = ({
   pgmSourceId,
   pvwSourceId,
-  onConnectCustomExternalUrl,
+  scheduleItems = [],
+  mediaClips = [],
+  pvwQueuedMeta = null,
+  onCuePreviewVideo,
   onSelectPvw,
   onSelectPgm,
   onOpenMobileModal,
   isPhoneConnected = false,
   reporterName = 'REPORTERO MÓVIL',
 }) => {
-  const [showUrlInput, setShowUrlInput] = useState(false);
-  const [customStreamUrl, setCustomStreamUrl] = useState('');
+  const [showProgPicker, setShowProgPicker] = useState(false);
+  const [showMediaPicker, setShowMediaPicker] = useState(false);
+
+  const downloadedPrograms = useMemo(() => {
+    const list: Array<{
+      id: string;
+      title: string;
+      url: string;
+      time?: string;
+      duration?: string;
+      sponsor?: string;
+      category?: string;
+    }> = [];
+    scheduleItems.forEach((item) => {
+      const url = item.mediaUrl || item.items?.[0]?.mediaUrl || '';
+      if (url) {
+        list.push({
+          id: item.id,
+          title: item.title,
+          url,
+          time: item.time,
+          duration: item.videoDuration,
+          sponsor: item.sponsor,
+          category: item.type,
+        });
+      }
+    });
+    return list;
+  }, [scheduleItems]);
+
+  const scrollToSection = (sectionId: string) => {
+    if (typeof document !== 'undefined') {
+      document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   return (
     <div className="w-full bg-[#123550] text-white border-2 border-[#F8B133]/70 rounded-2xl p-4 sm:p-5 my-2 shadow-xl select-none">
@@ -119,61 +167,99 @@ export const Multiviewer: React.FC<MultiviewerProps> = ({
         <SourceMonitorCard
           id="external"
           title="SEÑAL 3 // PROGRAMACIÓN 24/7"
-          subtitle="Destinos, Guías de Viaje & Cobertura Global"
-          description="Transmisión continua de cápsulas de asistencia al viajero y programación 24/7."
+          subtitle="Destinos, Guías de Viaje & Videos Descargados"
+          description="Elige cualquier video ya guardado en tu Videoteca para revisarlo en Previa (PVW) y emitirlo."
           icon={<Globe className="w-5 h-5 text-[#F8B133]" />}
           isPgm={pgmSourceId === 'external'}
-          isPvw={pvwSourceId === 'external'}
-          onSelectPvw={() => onSelectPvw('external')}
+          isPvw={pvwSourceId === 'external' || (pvwSourceId === 'pvw_deck' && pvwQueuedMeta?.targetBus === 'external')}
+          onSelectPvw={() => {
+            onSelectPvw('external');
+            setShowProgPicker(true);
+          }}
           onSelectPgm={() => onSelectPgm('external')}
           actionButton={
             <div className="flex flex-col gap-2 mt-2.5">
               <button
                 type="button"
-                onClick={() => setShowUrlInput(!showUrlInput)}
+                onClick={() => {
+                  if (downloadedPrograms.length === 0) {
+                    scrollToSection('videoteca-maestra');
+                  } else {
+                    setShowProgPicker(!showProgPicker);
+                  }
+                }}
                 className="w-full bg-[#123550] hover:bg-[#1a496e] text-[#F8B133] border border-[#F8B133]/60 py-2 px-3 text-[13px] font-extrabold rounded-xl transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
-                <span>CARGAR VIDEO / URL STREAM (.MP4 / .M3U8)</span>
+                <FolderOpen className="w-4 h-4 shrink-0" />
+                <span>
+                  {downloadedPrograms.length > 0
+                    ? `VIDEOS DESCARGADOS (${downloadedPrograms.length}) · PREVIA`
+                    : 'IR A VIDEOS DESCARGADOS'}
+                </span>
               </button>
 
-              {showUrlInput && onConnectCustomExternalUrl && (
-                <div className="p-2.5 bg-[#091c2d] border border-[#F8B133]/60 rounded-xl space-y-2 text-left">
-                  <div className="text-[13px] text-[#F8B133] font-bold flex items-center justify-between">
-                    <span>URL DEL VIDEO / STREAM:</span>
+              {showProgPicker && (
+                <div className="p-2.5 bg-[#091c2d] border border-emerald-400/60 rounded-xl space-y-2 text-left">
+                  <div className="text-[13px] text-emerald-300 font-extrabold flex items-center justify-between gap-2">
+                    <span>ELIGE VIDEO PARA PREVIA (PVW):</span>
                     <button
                       type="button"
-                      onClick={() => setShowUrlInput(false)}
-                      className="text-white hover:text-[#F8B133] p-1 rounded-lg"
+                      onClick={() => setShowProgPicker(false)}
+                      className="text-white hover:text-[#F8B133] p-1 rounded-lg cursor-pointer"
                       aria-label="Cerrar"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="url"
-                      placeholder="https://.../video.mp4"
-                      value={customStreamUrl}
-                      onChange={(e) => setCustomStreamUrl(e.target.value)}
-                      className="flex-1 bg-white text-[#123550] border border-slate-300 text-sm px-3 py-2 rounded-xl outline-none font-semibold"
-                    />
+
+                  {downloadedPrograms.length === 0 ? (
                     <button
                       type="button"
                       onClick={() => {
-                        if (customStreamUrl.trim()) {
-                          onConnectCustomExternalUrl(customStreamUrl.trim());
-                          onSelectPvw('external');
-                          setCustomStreamUrl('');
-                          setShowUrlInput(false);
-                        }
+                        setShowProgPicker(false);
+                        scrollToSection('videoteca-maestra');
                       }}
-                      className="px-3.5 py-2 bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-[13px] rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                      className="w-full py-2 px-3 rounded-xl bg-[#F8B133] text-[#123550] font-extrabold text-[13px] cursor-pointer"
                     >
-                      <Check className="w-4 h-4" />
-                      <span>OK</span>
+                      Cargar videos en tu Videoteca abajo
                     </button>
-                  </div>
+                  ) : (
+                    <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                      {downloadedPrograms.map((vid) => {
+                        const isCued = pvwSourceId === 'pvw_deck' && pvwQueuedMeta?.itemId === vid.id;
+                        return (
+                          <button
+                            key={vid.id}
+                            type="button"
+                            onClick={() => {
+                              onCuePreviewVideo?.({
+                                url: vid.url,
+                                title: vid.title,
+                                sponsor: vid.sponsor,
+                                category: vid.category,
+                                itemId: vid.id,
+                                targetBus: 'external',
+                              });
+                              setShowProgPicker(false);
+                            }}
+                            className={`w-full text-left px-3 py-2 rounded-xl border text-[13px] font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                              isCued
+                                ? 'bg-emerald-500 text-[#0b2236] border-emerald-300'
+                                : 'bg-[#123550] hover:bg-emerald-600/80 text-white border-[#295478]'
+                            }`}
+                          >
+                            <span className="truncate">
+                              {vid.time ? `${vid.time} · ` : ''}{vid.title}
+                            </span>
+                            <span className="inline-flex items-center gap-1 shrink-0 text-xs font-extrabold">
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>{isCued ? 'En PVW' : 'Previa'}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -184,12 +270,86 @@ export const Multiviewer: React.FC<MultiviewerProps> = ({
           id="media"
           title="SEÑAL 4 // COMERCIALES & SPOTS"
           subtitle="Campañas Comerciales & Promos 70% OFF"
-          description="Spots promocionales de Plan Smart, Plan Plus y Plan Max con retorno automático."
+          description="Elige cualquier spot o comercial ya cargado para prepararlo en Previa (PVW) con retorno automático."
           icon={<Film className="w-5 h-5 text-[#F8B133]" />}
           isPgm={pgmSourceId === 'media'}
-          isPvw={pvwSourceId === 'media'}
-          onSelectPvw={() => onSelectPvw('media')}
+          isPvw={pvwSourceId === 'media' || (pvwSourceId === 'pvw_deck' && pvwQueuedMeta?.targetBus === 'media')}
+          onSelectPvw={() => {
+            onSelectPvw('media');
+            setShowMediaPicker(true);
+          }}
           onSelectPgm={() => onSelectPgm('media')}
+          actionButton={
+            <div className="flex flex-col gap-2 mt-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (mediaClips.length === 0) {
+                    scrollToSection('banco-comerciales');
+                  } else {
+                    setShowMediaPicker(!showMediaPicker);
+                  }
+                }}
+                className="w-full bg-[#123550] hover:bg-[#1a496e] text-[#F8B133] border border-[#F8B133]/60 py-2 px-3 text-[13px] font-extrabold rounded-xl transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Film className="w-4 h-4 shrink-0" />
+                <span>
+                  {mediaClips.length > 0
+                    ? `COMERCIALES DESCARGADOS (${mediaClips.length}) · PREVIA`
+                    : 'IR A BANCO DE COMERCIALES'}
+                </span>
+              </button>
+
+              {showMediaPicker && mediaClips.length > 0 && (
+                <div className="p-2.5 bg-[#091c2d] border border-emerald-400/60 rounded-xl space-y-2 text-left">
+                  <div className="text-[13px] text-emerald-300 font-extrabold flex items-center justify-between gap-2">
+                    <span>ELIGE SPOT PARA PREVIA (PVW):</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMediaPicker(false)}
+                      className="text-white hover:text-[#F8B133] p-1 rounded-lg cursor-pointer"
+                      aria-label="Cerrar"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                    {mediaClips.map((clip) => {
+                      const isCued = pvwSourceId === 'pvw_deck' && pvwQueuedMeta?.clipId === clip.id;
+                      return (
+                        <button
+                          key={clip.id}
+                          type="button"
+                          onClick={() => {
+                            onCuePreviewVideo?.({
+                              url: clip.url,
+                              title: clip.title,
+                              sponsor: clip.sponsor,
+                              category: clip.category,
+                              clipId: clip.id,
+                              targetBus: 'media',
+                            });
+                            setShowMediaPicker(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl border text-[13px] font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                            isCued
+                              ? 'bg-emerald-500 text-[#0b2236] border-emerald-300'
+                              : 'bg-[#123550] hover:bg-emerald-600/80 text-white border-[#295478]'
+                          }`}
+                        >
+                          <span className="truncate">{clip.title}</span>
+                          <span className="inline-flex items-center gap-1 shrink-0 text-xs font-extrabold">
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{isCued ? 'En PVW' : 'Previa'}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          }
         />
       </div>
     </div>

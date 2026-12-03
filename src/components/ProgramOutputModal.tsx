@@ -17,7 +17,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { LayoutMode, LowerThirdConfig, SourceId } from '../types';
-import { renderProgramCanvas, ActiveTravelSlotInfo } from '../utils/canvasRenderer';
+import { renderProgramCanvas } from '../utils/canvasRenderer';
 import {
   getAcousticAudioEnabled,
   toggleAcousticAudio,
@@ -36,11 +36,11 @@ interface ProgramOutputModalProps {
   tickerText: string;
   tickerOffset: number;
   showBugLogo?: boolean;
-  isStartupCover?: boolean;
-  activeTravelSlot?: ActiveTravelSlotInfo | null;
+  isPanicMode?: boolean;
   isAudioUnmuted?: boolean;
   onToggleAudioUnmute?: () => void;
   onOpenViewerModal?: () => void;
+  roomId?: string;
 }
 
 export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
@@ -55,11 +55,11 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
   tickerText,
   tickerOffset,
   showBugLogo = true,
-  isStartupCover = false,
-  activeTravelSlot = null,
+  isPanicMode = false,
   isAudioUnmuted = false,
   onToggleAudioUnmute,
   onOpenViewerModal,
+  roomId = 'segurosfly-tv-live',
 }) => {
   const [isRecording, setIsRecording] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
@@ -93,9 +93,8 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
             tickerText,
             tickerOffset,
             showBugLogo: localBugLogo,
+            isPanicMode,
             stationName: 'SEGUROSFLY TV',
-            isStartupCover,
-            activeTravelSlot,
           });
         }
       }
@@ -115,8 +114,7 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
     tickerText,
     tickerOffset,
     localBugLogo,
-    isStartupCover,
-    activeTravelSlot,
+    isPanicMode,
   ]);
 
   if (!isOpen) return null;
@@ -171,24 +169,12 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
     }
   };
 
-  const openCleanPopoutWindow = () => {
+  const buildModeUrl = (mode: string) => {
+    if (typeof window === 'undefined') return `?mode=${mode}&room=${encodeURIComponent(roomId)}`;
     const u = new URL(window.location.href);
-    u.searchParams.set('mode', 'broadcast');
-    window.open(
-      u.toString(),
-      'SEGUROSFLYBroadcastPGM',
-      'width=1920,height=1080,menubar=no,toolbar=no,location=no,status=no,resizable=yes'
-    );
-  };
-
-  const openLiveOverlay = () => {
-    const u = new URL(window.location.href);
-    u.searchParams.set('mode', 'overlay');
-    window.open(
-      u.toString(),
-      'SegurosFlyLiveOverlay',
-      'width=1920,height=1080,menubar=no,toolbar=no,location=no,status=no,resizable=yes'
-    );
+    u.searchParams.set('mode', mode);
+    u.searchParams.set('room', roomId);
+    return u.toString();
   };
 
   return (
@@ -216,25 +202,27 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={openLiveOverlay}
+          <a
+            href={buildModeUrl('overlay')}
+            target="_blank"
+            rel="noopener noreferrer"
             className="bg-[#0b2236] hover:bg-[#1a496d] text-white font-bold text-[13px] px-3.5 py-2 rounded-xl border border-[#35648c] inline-flex items-center gap-2 transition-all cursor-pointer"
             title="Abrir overlay gráfico en vivo en pantalla independiente"
           >
             <ExternalLink className="w-4 h-4 text-[#F8B133]" />
             <span>Overlay en Vivo</span>
-          </button>
+          </a>
 
-          <button
-            type="button"
-            onClick={openCleanPopoutWindow}
+          <a
+            href={buildModeUrl('broadcast')}
+            target="_blank"
+            rel="noopener noreferrer"
             className="bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] font-extrabold text-[13px] px-3.5 py-2 rounded-xl inline-flex items-center gap-2 shadow transition-all cursor-pointer"
             title="Abrir señal limpia 16:9 sin bordes en ventana independiente"
           >
             <ExternalLink className="w-4 h-4" />
             <span>Señal Limpia 16:9</span>
-          </button>
+          </a>
 
           {onOpenViewerModal && (
             <button

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import Peer, { DataConnection, MediaConnection } from 'peerjs';
 import { SourceId, LayoutMode, LowerThirdConfig, Channel } from '../types';
 import { CURATED_CHANNELS } from '../data/curatedChannels';
-import { renderProgramCanvas, ActiveTravelSlotInfo } from '../utils/canvasRenderer';
+import { renderProgramCanvas } from '../utils/canvasRenderer';
 import {
   Volume2,
   VolumeX,
@@ -22,6 +23,21 @@ import {
   subscribeAcousticAudioState,
 } from '../utils/segurosFlyAudioPulse';
 
+function sanitizeStoredUrl(key: string): string {
+  try {
+    const val = localStorage.getItem(key) || '';
+    if (!val || val.includes('/media-segurosfly/viaje-')) {
+      if (val.includes('/media-segurosfly/viaje-')) {
+        localStorage.removeItem(key);
+      }
+      return '';
+    }
+    return val;
+  } catch {
+    return '';
+  }
+}
+
 export const CleanBroadcastPopoutView: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isAudioUnmuted, setIsAudioUnmuted] = useState(true);
@@ -34,36 +50,32 @@ export const CleanBroadcastPopoutView: React.FC = () => {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
 
+  const [roomId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      const urlRoom = p.get('room');
+      if (urlRoom) return urlRoom;
+      return localStorage.getItem('segurosfly_studio_room_id') || 'segurosfly-tv-live';
+    }
+    return 'segurosfly-tv-live';
+  });
+
   useEffect(() => {
     return subscribeAcousticAudioState((enabled) => setIsAcousticOn(enabled));
   }, []);
 
-  const [pgmSourceId, setPgmSourceId] = useState<SourceId>('external');
+  const [pgmSourceId, setPgmSourceId] = useState<SourceId>('cam1');
   const [pvwSourceId, setPvwSourceId] = useState<SourceId>('external');
   const [pipSourceId, setPipSourceId] = useState<SourceId>('cam2');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('full');
-  const [isStartupCover, setIsStartupCover] = useState<boolean>(true);
-  const [activeTravelSlot, setActiveTravelSlot] = useState<ActiveTravelSlotInfo | null>(null);
-  const [activeMediaUrl, setActiveMediaUrl] = useState<string>(() => {
-    try {
-      return (
-        localStorage.getItem('SEGUROSFLY_tv_active_media_url') ||
-        '/media-segurosfly/viaje-1.mp4'
-      );
-    } catch {
-      return '/media-segurosfly/viaje-1.mp4';
-    }
-  });
-  const [activeProgUrl, setActiveProgUrl] = useState<string>(() => {
-    try {
-      return (
-        localStorage.getItem('SEGUROSFLY_tv_active_prog_url') ||
-        '/media-segurosfly/viaje-1.mp4'
-      );
-    } catch {
-      return '/media-segurosfly/viaje-1.mp4';
-    }
-  });
+  const [activeMediaUrl, setActiveMediaUrl] = useState<string>(() =>
+    sanitizeStoredUrl('SEGUROSFLY_tv_active_media_url')
+  );
+  const [activeProgUrl, setActiveProgUrl] = useState<string>(() =>
+    sanitizeStoredUrl('SEGUROSFLY_tv_active_prog_url')
+  );
+  const [hasMasterLiveStream, setHasMasterLiveStream] = useState(false);
+  const [reconnectTick, setReconnectTick] = useState(0);
 
   const [lowerThird, setLowerThird] = useState<LowerThirdConfig>({
     enabled: true,
@@ -79,6 +91,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
   );
   const [tickerOffset, setTickerOffset] = useState(0);
 
+  const masterLiveVideoRef = useRef<HTMLVideoElement | null>(null);
   const videoCam1Ref = useRef<HTMLVideoElement | null>(null);
   const videoCam2Ref = useRef<HTMLVideoElement | null>(null);
   const videoExtRef = useRef<HTMLVideoElement | null>(null);
@@ -87,7 +100,119 @@ export const CleanBroadcastPopoutView: React.FC = () => {
 
   const [currentChannel, setCurrentChannel] = useState<Channel>(CURATED_CHANNELS[0]);
   const hlsInstanceRef = useRef<Hls | null>(null);
+  const peerRef = useRef<Peer | null>(null);
+  const dataConnRef = useRef<DataConnection | null>(null);
+  const callRef = useRef<MediaConnection | null>(null);
 
+  // Connect directly to Master Studio PeerJS node to receive the exact live PGM composite stream
+  useEffect(() => {
+    let isCancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connectToMasterStream = async () => {
+      let masterId = `SEGUROSFLY-master-${roomId}`;
+      try {
+        const res = await fetch(`/api/webrtc/room/${encodeURIComponent(roomId)}`);
+        const roomData = await res.json();
+        if (roomData?.masterPeerId) {
+          masterId = roomData.masterPeerId;
+        }
+      } catch {
+        // fallback to deterministic ID
+      }
+
+      if (isCancelled) return;
+
+      const broadcastPeerId = `SEGUROSFLY-output-${roomId}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const peer = new Peer(broadcastPeerId, {
+        debug: 0,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun2.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' },
+          ],
+        },
+      });
+      peerRef.current = peer;
+
+      peer.on('open', (myId) => {
+        if (isCancelled) return;
+        const conn = peer.connect(masterId, {
+          reliable: true,
+          metadata: { role: 'broadcast', viewerPeerId: myId },
+        });
+        dataConnRef.current = conn;
+
+        conn.on('open', () => {
+          if (isCancelled) return;
+          conn.send({ type: 'VIEWER_SUBSCRIBE', viewerPeerId: myId });
+        });
+
+        conn.on('close', () => {
+          if (isCancelled) return;
+          setHasMasterLiveStream(false);
+          retryTimer = setTimeout(() => setReconnectTick((t) => t + 1), 3000);
+        });
+
+        conn.on('error', () => {
+          if (isCancelled) return;
+          setHasMasterLiveStream(false);
+          retryTimer = setTimeout(() => setReconnectTick((t) => t + 1), 3500);
+        });
+      });
+
+      peer.on('call', (incomingCall) => {
+        if (isCancelled) return;
+        callRef.current = incomingCall;
+        incomingCall.answer();
+
+        incomingCall.on('stream', (remoteStream) => {
+          if (isCancelled) return;
+          setHasMasterLiveStream(true);
+          const masterEl = masterLiveVideoRef.current;
+          if (masterEl) {
+            masterEl.srcObject = remoteStream;
+            masterEl.muted = !isAudioUnmuted;
+            masterEl.play().catch(() => {
+              masterEl.muted = true;
+              masterEl.play().catch(() => {});
+            });
+          }
+        });
+
+        incomingCall.on('close', () => {
+          if (isCancelled) return;
+          setHasMasterLiveStream(false);
+        });
+      });
+
+      peer.on('error', () => {
+        if (isCancelled) return;
+        setHasMasterLiveStream(false);
+        retryTimer = setTimeout(() => setReconnectTick((t) => t + 1), 3500);
+      });
+    };
+
+    connectToMasterStream();
+
+    return () => {
+      isCancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      try {
+        callRef.current?.close();
+      } catch {}
+      try {
+        dataConnRef.current?.close();
+      } catch {}
+      try {
+        peerRef.current?.destroy();
+      } catch {}
+    };
+  }, [roomId, reconnectTick]);
+
+  // BroadcastChannel state sync for instant same-browser updates and local audio/fallback sync
   useEffect(() => {
     let bc: BroadcastChannel | null = null;
     try {
@@ -103,13 +228,11 @@ export const CleanBroadcastPopoutView: React.FC = () => {
           if (data.lowerThird) setLowerThird(data.lowerThird);
           if (data.tickerText) setTickerText(data.tickerText);
           if (data.showBugLogo !== undefined) setShowBugLogo(data.showBugLogo);
-          if (data.isStartupCover !== undefined) setIsStartupCover(data.isStartupCover);
-          if (data.activeTravelSlot !== undefined) setActiveTravelSlot(data.activeTravelSlot);
           if (data.currentChannel) setCurrentChannel(data.currentChannel);
-          if (data.mediaUrl) {
+          if (typeof data.mediaUrl === 'string' && !data.mediaUrl.includes('/media-segurosfly/viaje-')) {
             setActiveMediaUrl(data.mediaUrl);
           }
-          if (data.progUrl) {
+          if (typeof data.progUrl === 'string' && !data.progUrl.includes('/media-segurosfly/viaje-')) {
             setActiveProgUrl(data.progUrl);
           }
         }
@@ -139,9 +262,28 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     });
   };
 
+  // Keep mute state synchronized across master live stream and fallback videos
+  useEffect(() => {
+    if (masterLiveVideoRef.current) {
+      masterLiveVideoRef.current.muted = !isAudioUnmuted;
+    }
+    if (videoMediaRef.current) {
+      videoMediaRef.current.muted = hasMasterLiveStream || !isAudioUnmuted;
+    }
+    if (videoExtRef.current) {
+      videoExtRef.current.muted = hasMasterLiveStream || !isAudioUnmuted;
+    }
+  }, [isAudioUnmuted, hasMasterLiveStream]);
+
   useEffect(() => {
     const video = videoMediaRef.current;
-    if (!video || !activeMediaUrl) return;
+    if (!video || hasMasterLiveStream) return;
+    if (!activeMediaUrl) {
+      video.removeAttribute('src');
+      video.removeAttribute('data-src');
+      video.load();
+      return;
+    }
     if (video.getAttribute('data-src') !== activeMediaUrl) {
       video.setAttribute('data-src', activeMediaUrl);
       video.src = activeMediaUrl;
@@ -149,13 +291,13 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     }
     video.loop = true;
     playPopoutVideoSafely(video, isAudioUnmuted);
-  }, [activeMediaUrl, isAudioUnmuted]);
+  }, [activeMediaUrl, hasMasterLiveStream]);
 
   useEffect(() => {
     const video = videoExtRef.current;
-    if (!video) return;
+    if (!video || hasMasterLiveStream) return;
 
-    const streamUrl = activeProgUrl || currentChannel.streamUrl || currentChannel.url || '';
+    const streamUrl = activeProgUrl || currentChannel?.streamUrl || currentChannel?.url || '';
     if (hlsInstanceRef.current) {
       hlsInstanceRef.current.destroy();
       hlsInstanceRef.current = null;
@@ -173,23 +315,21 @@ export const CleanBroadcastPopoutView: React.FC = () => {
       });
       hlsInstanceRef.current = hls;
     } else {
-      const resolvedUrl = streamUrl || currentChannel.fallbackUrl || '/media-segurosfly/viaje-1.mp4';
-      const isFiveVideoPlaylist = /^\/media-segurosfly\/viaje-[1-5]\.mp4$/i.test(resolvedUrl);
-      if (video.getAttribute('data-src') !== resolvedUrl) {
-        video.setAttribute('data-src', resolvedUrl);
-        video.src = resolvedUrl;
+      const resolvedUrl = streamUrl || currentChannel?.fallbackUrl || '';
+      if (!resolvedUrl) {
+        video.removeAttribute('src');
+        video.removeAttribute('data-src');
         video.load();
+      } else {
+        if (video.getAttribute('data-src') !== resolvedUrl) {
+          video.setAttribute('data-src', resolvedUrl);
+          video.src = resolvedUrl;
+          video.load();
+        }
+        video.loop = true;
+        video.onended = null;
+        playPopoutVideoSafely(video, isAudioUnmuted);
       }
-      video.loop = !isFiveVideoPlaylist;
-      video.onended = isFiveVideoPlaylist
-        ? () => {
-            const match = resolvedUrl.match(/viaje-([1-5])\.mp4/i);
-            const curNum = match ? parseInt(match[1], 10) : 1;
-            const nextNum = (curNum % 5) + 1;
-            setActiveProgUrl(`/media-segurosfly/viaje-${nextNum}.mp4`);
-          }
-        : null;
-      playPopoutVideoSafely(video, isAudioUnmuted);
     }
 
     return () => {
@@ -198,28 +338,34 @@ export const CleanBroadcastPopoutView: React.FC = () => {
         hlsInstanceRef.current = null;
       }
     };
-  }, [currentChannel, activeProgUrl, isAudioUnmuted]);
+  }, [currentChannel, activeProgUrl, hasMasterLiveStream]);
 
+  // Only open local webcam fallback if Master live WebRTC stream isn't active
   useEffect(() => {
+    if (hasMasterLiveStream) return;
     if (pgmSourceId !== 'cam1' && pvwSourceId !== 'cam1' && pipSourceId !== 'cam1') return;
+
     let activeStream: MediaStream | null = null;
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { width: 1280, height: 720 }, audio: true })
-      .then((stream) => {
-        activeStream = stream;
-        if (videoCam1Ref.current) {
-          videoCam1Ref.current.srcObject = stream;
-          videoCam1Ref.current.play().catch(() => {});
-        }
-      })
-      .catch(() => {});
+    const timer = setTimeout(() => {
+      navigator.mediaDevices
+        ?.getUserMedia({ video: { width: 1280, height: 720 }, audio: true })
+        .then((stream) => {
+          activeStream = stream;
+          if (videoCam1Ref.current) {
+            videoCam1Ref.current.srcObject = stream;
+            videoCam1Ref.current.play().catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }, 900);
 
     return () => {
+      clearTimeout(timer);
       if (activeStream) {
         activeStream.getTracks().forEach((t) => t.stop());
       }
     };
-  }, [pgmSourceId, pvwSourceId, pipSourceId]);
+  }, [pgmSourceId, pvwSourceId, pipSourceId, hasMasterLiveStream]);
 
   useEffect(() => {
     let animId: number;
@@ -227,23 +373,42 @@ export const CleanBroadcastPopoutView: React.FC = () => {
       if (canvasRef.current) {
         const ctx = canvasRef.current.getContext('2d');
         if (ctx) {
-          renderProgramCanvas({
-            canvas: canvasRef.current,
-            ctx,
-            pgmSourceId,
-            pvwSourceId,
-            layoutMode,
-            pipSourceId,
-            sourcesMap: sourcesMapRef.current,
-            lowerThird: showTicker ? lowerThird : { ...lowerThird, enabled: false },
-            tickerText: showTicker ? tickerText : '',
-            tickerOffset,
-            showBugLogo,
-            stationName: 'SEGUROSFLY TV',
-            showSafeAreas,
-            isStartupCover,
-            activeTravelSlot,
-          });
+          const masterEl = masterLiveVideoRef.current;
+          if (hasMasterLiveStream && masterEl && masterEl.readyState >= 2) {
+            const w = canvasRef.current.width;
+            const h = canvasRef.current.height;
+            ctx.fillStyle = '#071624';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(masterEl, 0, 0, w, h);
+
+            if (showSafeAreas) {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(248, 177, 51, 0.8)';
+              ctx.lineWidth = 2;
+              ctx.setLineDash([8, 6]);
+              ctx.strokeRect(w * 0.05, h * 0.05, w * 0.9, h * 0.9);
+              ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+              ctx.setLineDash([6, 4]);
+              ctx.strokeRect(w * 0.1, h * 0.1, w * 0.8, h * 0.8);
+              ctx.restore();
+            }
+          } else {
+            renderProgramCanvas({
+              canvas: canvasRef.current,
+              ctx,
+              pgmSourceId,
+              pvwSourceId,
+              layoutMode,
+              pipSourceId,
+              sourcesMap: sourcesMapRef.current,
+              lowerThird: showTicker ? lowerThird : { ...lowerThird, enabled: false },
+              tickerText: showTicker ? tickerText : '',
+              tickerOffset,
+              showBugLogo,
+              stationName: 'SEGUROSFLY TV',
+              showSafeAreas,
+            });
+          }
         }
       }
       animId = requestAnimationFrame(render);
@@ -251,6 +416,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     render();
     return () => cancelAnimationFrame(animId);
   }, [
+    hasMasterLiveStream,
     pgmSourceId,
     pvwSourceId,
     layoutMode,
@@ -261,8 +427,6 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     showBugLogo,
     showTicker,
     showSafeAreas,
-    isStartupCover,
-    activeTravelSlot,
   ]);
 
   useEffect(() => {
@@ -317,6 +481,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
 
   return (
     <div className="relative w-screen h-screen bg-black overflow-hidden select-none flex items-center justify-center">
+      <video ref={masterLiveVideoRef} className="hidden" playsInline autoPlay muted={!isAudioUnmuted} />
       <video ref={videoCam1Ref} className="hidden" preload="metadata" playsInline muted />
       <video ref={videoCam2Ref} className="hidden" preload="metadata" playsInline muted />
       <video
@@ -324,7 +489,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
         className="hidden"
         preload="metadata"
         playsInline
-        muted={!isAudioUnmuted}
+        muted={hasMasterLiveStream || !isAudioUnmuted}
         autoPlay
       />
       <video ref={videoMediaRef} className="hidden" preload="metadata" playsInline muted />

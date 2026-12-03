@@ -25,6 +25,7 @@ interface MobileCameraModalProps {
   reporterName?: string;
   roomId?: string;
   onChangeRoomId?: (newRoomId: string) => void;
+  authToken?: string | null;
 }
 
 export const MobileCameraModal: React.FC<MobileCameraModalProps> = ({
@@ -35,17 +36,38 @@ export const MobileCameraModal: React.FC<MobileCameraModalProps> = ({
   reporterName = 'CAM 2 // REPORTERO MÓVIL',
   roomId = 'segurosfly-tv-live',
   onChangeRoomId,
+  authToken,
 }) => {
   const [copied, setCopied] = useState(false);
   const [mobileUrl, setMobileUrl] = useState('');
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
   const [isEditingRoom, setIsEditingRoom] = useState(false);
   const [inputRoom, setInputRoom] = useState(roomId);
+  const [reporterToken, setReporterToken] = useState<string>('');
 
+  useEffect(() => {
+    if (!isOpen || !authToken) return;
+    let cancelled = false;
+    fetch(`/api/auth/reporter-token?roomId=${encodeURIComponent(roomId)}`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.reporterToken) {
+          setReporterToken(data.reporterToken);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, roomId, authToken]);
+
+  const rtQuery = reporterToken ? `&rt=${encodeURIComponent(reporterToken)}` : '';
   const roomLink =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/?mode=reporter&room=${encodeURIComponent(roomId)}`
-      : `/?mode=reporter&room=${encodeURIComponent(roomId)}`;
+      ? `${window.location.origin}/?mode=reporter&room=${encodeURIComponent(roomId)}${rtQuery}`
+      : `/?mode=reporter&room=${encodeURIComponent(roomId)}${rtQuery}`;
 
   useEffect(() => {
     setInputRoom(roomId);
