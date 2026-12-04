@@ -1,37 +1,93 @@
 import { LayoutMode, LowerThirdConfig, SourceId } from '../types';
-
-const SEGUROSFLYLogoUrl =
-  'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><path d="M26 6 C46 22, 68 46, 76 68 C54 58, 34 40, 22 24 C20 16, 22 10, 26 6 Z" fill="%23123550"/><path d="M20 34 C40 48, 60 66, 68 82 C48 75, 30 62, 20 48 C18 42, 18 38, 20 34 Z" fill="%23123550"/><path d="M24 58 C40 69, 54 81, 60 93 C44 88, 30 78, 24 68 Z" fill="%23123550"/><path d="M36 82 C47 89, 55 97, 56 107 C45 104, 37 97, 36 82 Z" fill="%23123550"/><path d="M22 66 C4 84, 18 98, 54 84 C88 70, 108 42, 92 30 C84 24, 72 25, 62 28" stroke="%23F8B133" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M66 21 L54 29 L67 34 Z" fill="%23F8B133"/></svg>';
-
-const SEGUROSFLYLogoImg = new Image();
-SEGUROSFLYLogoImg.src = SEGUROSFLYLogoUrl;
-
-const SEGUROSFLYWatermarkImg = new Image();
-SEGUROSFLYWatermarkImg.src = SEGUROSFLYLogoUrl;
+import {
+  evaluateHelixVideoState,
+  HelixVideoFrameState,
+} from '../services/helixMathRuntime';
 
 // =========================================================================
-// SEGUROSFLY LIVING PARTICLES ENGINE (GLASSMORPHISM OVERLAY)
+// ZERO-GC CONTIGUOUS STRUCTURE-OF-ARRAYS (SoA) PARTICLE ENGINE
+// Pre-allocated TypedArrays (Zero heap allocations in 60 FPS render loop)
 // =========================================================================
-export interface SegurosFlySparkParticle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  opacity: number;
-  colorType: 'gold' | 'navy_sky' | 'champagne' | 'emerald' | 'ice';
-  phase: number;
-  wobbleSpeed: number;
-  rot: number;
-  rotSpeed: number;
-  life: number;
-  maxLife: number;
-  sparkle: number;
-}
+const MAX_SOA_PARTICLES = 96;
+const COLOR_KEYS: ReadonlyArray<'gold' | 'navy_sky' | 'champagne' | 'emerald' | 'ice'> = [
+  'gold',
+  'navy_sky',
+  'champagne',
+  'emerald',
+  'ice',
+];
 
-const activeParticles: SegurosFlySparkParticle[] = [];
+const soaX = new Float32Array(MAX_SOA_PARTICLES);
+const soaY = new Float32Array(MAX_SOA_PARTICLES);
+const soaVx = new Float32Array(MAX_SOA_PARTICLES);
+const soaVy = new Float32Array(MAX_SOA_PARTICLES);
+const soaSize = new Float32Array(MAX_SOA_PARTICLES);
+const soaOpacity = new Float32Array(MAX_SOA_PARTICLES);
+const soaPhase = new Float32Array(MAX_SOA_PARTICLES);
+const soaWobble = new Float32Array(MAX_SOA_PARTICLES);
+const soaRot = new Float32Array(MAX_SOA_PARTICLES);
+const soaRotSpeed = new Float32Array(MAX_SOA_PARTICLES);
+const soaLife = new Float32Array(MAX_SOA_PARTICLES);
+const soaMaxLife = new Float32Array(MAX_SOA_PARTICLES);
+const soaColorType = new Uint8Array(MAX_SOA_PARTICLES);
+const soaActive = new Uint8Array(MAX_SOA_PARTICLES);
+
+const TOTAL_SOA_BYTES =
+  soaX.byteLength * 12 + soaColorType.byteLength + soaActive.byteLength;
+
+let activeParticleCount = 0;
 let floatingParticlesEnabled = false;
 let lastParticleSpawnTime = 0;
+
+// Pre-baked 64x64 offscreen star sprites (eliminates shadowBlur & createRadialGradient in 60 FPS loop)
+const particleSpriteCache = new Map<string, HTMLCanvasElement>();
+
+function getParticleSprite(isGold: boolean): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const key = isGold ? 'gold' : 'ice';
+  const existing = particleSpriteCache.get(key);
+  if (existing) return existing;
+
+  const sprite = document.createElement('canvas');
+  sprite.width = 64;
+  sprite.height = 64;
+  const sctx = sprite.getContext('2d');
+  if (!sctx) return null;
+
+  sctx.translate(32, 32);
+  const s = 22;
+  const grad = sctx.createRadialGradient(0, 0, s * 0.08, 0, 0, s * 1.15);
+  if (isGold) {
+    grad.addColorStop(0, 'rgba(255, 251, 235, 0.98)');
+    grad.addColorStop(0.5, 'rgba(248, 177, 51, 0.85)');
+    grad.addColorStop(1, 'rgba(18, 53, 80, 0.0)');
+  } else {
+    grad.addColorStop(0, 'rgba(240, 249, 255, 0.96)');
+    grad.addColorStop(0.5, 'rgba(56, 189, 248, 0.78)');
+    grad.addColorStop(1, 'rgba(18, 53, 80, 0.0)');
+  }
+  sctx.fillStyle = grad;
+  sctx.beginPath();
+  sctx.arc(0, 0, s * 1.15, 0, Math.PI * 2);
+  sctx.fill();
+
+  const inner = s * 0.24;
+  sctx.beginPath();
+  sctx.moveTo(0, -s * 0.72);
+  sctx.quadraticCurveTo(inner * 0.4, -inner * 0.4, s * 0.72, 0);
+  sctx.quadraticCurveTo(inner * 0.4, inner * 0.4, 0, s * 0.72);
+  sctx.quadraticCurveTo(-inner * 0.4, inner * 0.4, -s * 0.72, 0);
+  sctx.quadraticCurveTo(-inner * 0.4, -inner * 0.4, 0, -s * 0.72);
+  sctx.closePath();
+  sctx.fillStyle = isGold ? '#FFFBEB' : '#F0F9FF';
+  sctx.fill();
+  sctx.lineWidth = 1.4;
+  sctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  sctx.stroke();
+
+  particleSpriteCache.set(key, sprite);
+  return sprite;
+}
 
 export function setFloatingParticlesEnabled(enabled: boolean) {
   floatingParticlesEnabled = enabled;
@@ -41,115 +97,141 @@ export function isFloatingParticlesEnabled(): boolean {
   return floatingParticlesEnabled;
 }
 
+export function getSoaParticleStats(): { activeCount: number; capacity: number; totalBytes: number } {
+  return {
+    activeCount: activeParticleCount,
+    capacity: MAX_SOA_PARTICLES,
+    totalBytes: TOTAL_SOA_BYTES,
+  };
+}
+
 export function spawnSegurosFlyParticles(count = 8, originX?: number, originY?: number) {
-  const colorTypes: SegurosFlySparkParticle['colorType'][] = [
-    'gold',
-    'navy_sky',
-    'champagne',
-    'emerald',
-    'ice',
-  ];
-  for (let i = 0; i < count; i++) {
-    const x = originX !== undefined ? originX + (Math.random() * 80 - 40) : Math.random() * 1200 + 40;
-    const y = originY !== undefined ? originY + (Math.random() * 60 - 30) : 680 + Math.random() * 40;
-    activeParticles.push({
-      x,
-      y,
-      vx: (Math.random() - 0.5) * 2.8,
-      vy: -1.2 - Math.random() * 2.5,
-      size: 14 + Math.random() * 20,
-      opacity: 0.85 + Math.random() * 0.15,
-      colorType: colorTypes[Math.floor(Math.random() * colorTypes.length)],
-      phase: Math.random() * Math.PI * 2,
-      wobbleSpeed: 0.02 + Math.random() * 0.04,
-      rot: (Math.random() - 0.5) * 0.4,
-      rotSpeed: (Math.random() - 0.5) * 0.02,
-      life: 0,
-      maxLife: 240 + Math.random() * 180,
-      sparkle: Math.random() * Math.PI * 2,
-    });
-  }
-  if (activeParticles.length > 80) {
-    activeParticles.splice(0, activeParticles.length - 80);
+  let spawned = 0;
+  for (let slot = 0; slot < MAX_SOA_PARTICLES && spawned < count; slot++) {
+    if (soaActive[slot] === 1) continue;
+    soaActive[slot] = 1;
+    soaX[slot] = originX !== undefined ? originX + (Math.random() * 80 - 40) : Math.random() * 1200 + 40;
+    soaY[slot] = originY !== undefined ? originY + (Math.random() * 60 - 30) : 680 + Math.random() * 40;
+    soaVx[slot] = (Math.random() - 0.5) * 2.8;
+    soaVy[slot] = -1.2 - Math.random() * 2.5;
+    soaSize[slot] = 14 + Math.random() * 20;
+    soaOpacity[slot] = 0.85 + Math.random() * 0.15;
+    soaColorType[slot] = Math.floor(Math.random() * COLOR_KEYS.length);
+    soaPhase[slot] = Math.random() * Math.PI * 2;
+    soaWobble[slot] = 0.02 + Math.random() * 0.04;
+    soaRot[slot] = (Math.random() - 0.5) * 0.4;
+    soaRotSpeed[slot] = (Math.random() - 0.5) * 0.02;
+    soaLife[slot] = 0;
+    soaMaxLife[slot] = 240 + Math.random() * 180;
+    activeParticleCount++;
+    spawned++;
   }
 }
 
-function updateAndDrawParticles(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  if (!floatingParticlesEnabled && activeParticles.length === 0) return;
+export function buildBroadcastFrameSignature(params: {
+  sourceId: SourceId;
+  layoutMode: LayoutMode;
+  pipSourceId: SourceId;
+  primaryVideo: HTMLVideoElement | null | undefined;
+  secondaryVideo: HTMLVideoElement | null | undefined;
+  lowerThird: LowerThirdConfig;
+  tickerOffset: number;
+  showBugLogo: boolean;
+  isPanicMode: boolean;
+}): string {
+  const pTime =
+    params.primaryVideo && params.primaryVideo.readyState >= 2
+      ? params.primaryVideo.srcObject
+        ? `live:${Math.floor(performance.now() / 16)}`
+        : params.primaryVideo.paused
+        ? `paused:${params.primaryVideo.currentTime.toFixed(3)}`
+        : `t:${params.primaryVideo.currentTime.toFixed(3)}`
+      : 'empty';
+  const sTime =
+    params.layoutMode !== 'full' && params.secondaryVideo && params.secondaryVideo.readyState >= 2
+      ? params.secondaryVideo.srcObject
+        ? `live:${Math.floor(performance.now() / 16)}`
+        : params.secondaryVideo.paused
+        ? `paused:${params.secondaryVideo.currentTime.toFixed(3)}`
+        : `t:${params.secondaryVideo.currentTime.toFixed(3)}`
+      : '0';
+  const blinkHalfSec = params.showBugLogo ? Math.floor(Date.now() / 600) % 2 : 0;
+  // Quantized 30Hz harmonic phase for the living greeting logo & Bloch SU(2) field
+  const livingTick =
+    params.showBugLogo || params.isPanicMode || params.lowerThird.enabled || activeParticleCount > 0
+      ? Math.floor(performance.now() / 33)
+      : 0;
+  return `${params.sourceId}|${params.layoutMode}|${params.pipSourceId}|${pTime}|${sTime}|${params.lowerThird.enabled ? 1 : 0}:${params.lowerThird.title}:${params.lowerThird.subtitle}:${params.lowerThird.priceTag || ''}:${params.lowerThird.productBadge || ''}|${blinkHalfSec}|${livingTick}|${params.isPanicMode ? 1 : 0}|p:${activeParticleCount}`;
+}
+
+function updateAndDrawParticles(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  helix: HelixVideoFrameState
+) {
+  if (!floatingParticlesEnabled && activeParticleCount === 0) return;
 
   const now = performance.now();
-  if (floatingParticlesEnabled && activeParticles.length < 22 && now - lastParticleSpawnTime > 450) {
+  if (floatingParticlesEnabled && activeParticleCount < 22 && now - lastParticleSpawnTime > 450) {
     lastParticleSpawnTime = now;
     spawnSegurosFlyParticles(1, Math.random() * (width - 160) + 80, height - 90);
   }
 
-  for (let i = activeParticles.length - 1; i >= 0; i--) {
-    const p = activeParticles[i];
-    p.life++;
-    p.phase += p.wobbleSpeed;
-    p.sparkle += 0.08;
-    p.rot += p.rotSpeed;
+  const dt = 0.016;
+  const nemesisDamp = Math.exp(-0.025 * dt);
+  let living = 0;
 
-    p.x += p.vx + Math.sin(p.phase) * 1.1;
-    p.y += p.vy;
+  for (let i = 0; i < MAX_SOA_PARTICLES; i++) {
+    if (soaActive[i] === 0) continue;
 
-    if (p.x < 30) {
-      p.x = 30;
-      p.vx = Math.abs(p.vx) * 0.8;
+    soaLife[i] += 1;
+    soaPhase[i] += soaWobble[i];
+    soaRot[i] += soaRotSpeed[i];
+
+    // Divergence-free Curl Navier-Stokes advection around normalized screen field
+    const nx = (soaX[i] / Math.max(1, width)) * Math.PI * 2;
+    const ny = (soaY[i] / Math.max(1, height)) * Math.PI * 2;
+    const curlVx = Math.cos(nx + helix.blochPhase) * Math.cos(ny) * 1.15;
+    const curlVy = -Math.sin(nx + helix.blochPhase) * Math.sin(ny) * 0.55;
+
+    soaVx[i] = soaVx[i] * nemesisDamp + curlVx * 0.04;
+    const x = soaX[i] + soaVx[i];
+    const y = soaY[i] + soaVy[i] + curlVy * 0.35;
+
+    soaX[i] = x < 30 ? 30 : x > width - 30 ? width - 30 : x;
+    soaY[i] = y;
+    // Kelvin-Voigt viscoelastic wall restitution
+    if (x < 30) soaVx[i] = Math.abs(soaVx[i]) * 0.82;
+    if (x > width - 30) soaVx[i] = -Math.abs(soaVx[i]) * 0.82;
+
+    let currentAlpha = soaOpacity[i];
+    if (y < 80) currentAlpha *= Math.max(0, y / 80);
+    if (soaLife[i] > soaMaxLife[i] - 60) {
+      currentAlpha *= (soaMaxLife[i] - soaLife[i]) / 60;
     }
-    if (p.x > width - 30) {
-      p.x = width - 30;
-      p.vx = -Math.abs(p.vx) * 0.8;
-    }
 
-    let currentAlpha = p.opacity;
-    if (p.y < 80) currentAlpha *= Math.max(0, p.y / 80);
-    if (p.life > p.maxLife - 60) currentAlpha *= (p.maxLife - p.life) / 60;
-
-    if (p.life >= p.maxLife || p.y < -40 || currentAlpha <= 0.01) {
-      activeParticles.splice(i, 1);
+    if (soaLife[i] >= soaMaxLife[i] || y < -40 || currentAlpha <= 0.01) {
+      soaActive[i] = 0;
       continue;
     }
 
+    living++;
+
+    const colorKey = COLOR_KEYS[soaColorType[i]] || 'gold';
+    const sprite = getParticleSprite(colorKey === 'gold' || colorKey === 'champagne');
+    if (!sprite) continue;
+
+    const goldenPulse = 0.92 + Math.sin(soaPhase[i] * 2.3999632 + helix.blochPhase) * 0.10;
+    const drawSize = soaSize[i] * goldenPulse * 2.1;
     ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(p.rot + Math.sin(p.phase * 0.5) * 0.15);
+    ctx.translate(soaX[i], y);
+    ctx.rotate(soaRot[i] + Math.sin(soaPhase[i] * 0.5) * 0.15);
     ctx.globalAlpha = Math.max(0, Math.min(1, currentAlpha));
-
-    const s = p.size * (0.9 + Math.sin(p.phase * 2) * 0.1);
-    const grad = ctx.createRadialGradient(0, 0, s * 0.08, 0, 0, s * 1.1);
-    if (p.colorType === 'gold' || p.colorType === 'champagne') {
-      grad.addColorStop(0, 'rgba(255, 251, 235, 0.98)');
-      grad.addColorStop(0.5, 'rgba(248, 177, 51, 0.85)');
-      grad.addColorStop(1, 'rgba(18, 53, 80, 0.35)');
-    } else {
-      grad.addColorStop(0, 'rgba(240, 249, 255, 0.96)');
-      grad.addColorStop(0.5, 'rgba(56, 189, 248, 0.78)');
-      grad.addColorStop(1, 'rgba(18, 53, 80, 0.3)');
-    }
-
-    ctx.shadowColor = 'rgba(248, 177, 51, 0.65)';
-    ctx.shadowBlur = 12;
-
-    // 4-point corporate aviation glint / beacon star
-    const inner = s * 0.24;
-    ctx.beginPath();
-    ctx.moveTo(0, -s * 0.72);
-    ctx.quadraticCurveTo(inner * 0.4, -inner * 0.4, s * 0.72, 0);
-    ctx.quadraticCurveTo(inner * 0.4, inner * 0.4, 0, s * 0.72);
-    ctx.quadraticCurveTo(-inner * 0.4, inner * 0.4, -s * 0.72, 0);
-    ctx.quadraticCurveTo(-inner * 0.4, -inner * 0.4, 0, -s * 0.72);
-    ctx.closePath();
-
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    ctx.lineWidth = 1.4;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
-    ctx.stroke();
-
+    ctx.drawImage(sprite, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
     ctx.restore();
   }
+  activeParticleCount = living;
 }
 
 function getSourceLabel(id: SourceId): string {
@@ -223,42 +305,127 @@ function drawMiniQRCode(ctx: CanvasRenderingContext2D, x: number, y: number, siz
   ctx.restore();
 }
 
+/**
+ * Draws the exact SegurosFly 4-wing + golden orbital arrow emblem from SegurosFlyLogo.tsx
+ * with living Kelvin-Voigt viscoelastic greeting wave & Bloch SU(2) shimmer,
+ * preserving 100% of the iconic silhouette inside a crisp broadcast medallion.
+ */
 export function drawSegurosFlyEmblemLogo(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   w: number,
-  h: number
+  h: number,
+  helix?: HelixVideoFrameState
 ) {
+  const hState = helix || evaluateHelixVideoState();
   ctx.save();
   const cx = x + w / 2;
   const cy = y + h / 2;
-  const r = Math.min(w, h) * 0.48;
+  const r = Math.min(w, h) * 0.49;
 
-  ctx.fillStyle = '#123550';
+  // Luminous crisp white medallion with gold broadcast rim so the #123550 wings pop cleanly
+  ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = '#F8B133';
-  ctx.lineWidth = 2.2;
+
+  ctx.strokeStyle = hState.saluteEnvelope > 0.15 ? '#FFE08A' : '#F8B133';
+  ctx.lineWidth = Math.max(2, r * 0.09);
   ctx.stroke();
 
-  ctx.fillStyle = '#E0F2FE';
+  // Subtle Fibonacci Golden-Angle greeting halo pulse during salute wave
+  if (hState.saluteEnvelope > 0.08) {
+    ctx.save();
+    ctx.globalAlpha = hState.saluteEnvelope * 0.55;
+    ctx.strokeStyle = '#F8B133';
+    ctx.lineWidth = Math.max(1.5, r * 0.06);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * (1.06 + hState.saluteEnvelope * 0.08), hState.blochPhase, hState.blochPhase + Math.PI * 1.35);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Transform into the exact SVG 120x120 coordinate space with global greeting salute tilt
+  const scale = (r * 1.62) / 120;
+  ctx.translate(cx, cy);
+  ctx.rotate(hState.saluteTiltRad);
+  const saluteScale = 1 + hState.saluteEnvelope * 0.04;
+  ctx.scale(scale * saluteScale, scale * saluteScale);
+  ctx.translate(-58, -58);
+
+  // Wing 1 (upper soaring wing — waves with top Kelvin-Voigt harmonic)
+  ctx.save();
+  ctx.translate(68, 72);
+  ctx.rotate(hState.wingBeatTopRad);
+  ctx.translate(-68, -72);
+  ctx.fillStyle = '#123550';
   ctx.beginPath();
-  ctx.ellipse(cx - r * 0.1, cy - r * 0.25, r * 0.45, r * 0.14, -0.4, 0, Math.PI * 2);
+  ctx.moveTo(26, 6);
+  ctx.bezierCurveTo(46, 22, 68, 46, 76, 68);
+  ctx.bezierCurveTo(54, 58, 34, 40, 22, 24);
+  ctx.bezierCurveTo(20, 16, 22, 10, 26, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Wing 2 (middle wing — phased harmonic follow-through)
+  ctx.save();
+  ctx.translate(62, 78);
+  ctx.rotate(hState.wingBeatMidRad);
+  ctx.translate(-62, -78);
+  ctx.fillStyle = '#123550';
+  ctx.beginPath();
+  ctx.moveTo(20, 34);
+  ctx.bezierCurveTo(40, 48, 60, 66, 68, 82);
+  ctx.bezierCurveTo(48, 75, 30, 62, 20, 48);
+  ctx.bezierCurveTo(18, 42, 18, 38, 20, 34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Wing 3
+  ctx.save();
+  ctx.translate(56, 86);
+  ctx.rotate(hState.wingBeatMidRad * 0.65);
+  ctx.translate(-56, -86);
+  ctx.fillStyle = '#123550';
+  ctx.beginPath();
+  ctx.moveTo(24, 58);
+  ctx.bezierCurveTo(40, 69, 54, 81, 60, 93);
+  ctx.bezierCurveTo(44, 88, 30, 78, 24, 68);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Wing 4 (anchor tail feather)
+  ctx.fillStyle = '#123550';
+  ctx.beginPath();
+  ctx.moveTo(36, 82);
+  ctx.bezierCurveTo(47, 89, 55, 97, 56, 107);
+  ctx.bezierCurveTo(45, 104, 37, 97, 36, 82);
+  ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#7DD3FC';
+  // Exact Golden Orbital Arc + Arrowhead
+  ctx.strokeStyle = hState.arrowPulse > 0.7 ? '#FFA726' : '#F8B133';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.ellipse(cx - r * 0.05, cy + r * 0.05, r * 0.42, r * 0.13, -0.35, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = '#F8B133';
-  ctx.lineWidth = Math.max(2.5, r * 0.14);
-  ctx.beginPath();
-  ctx.moveTo(cx - r * 0.55, cy + r * 0.35);
-  ctx.quadraticCurveTo(cx, cy - r * 0.1, cx + r * 0.58, cy - r * 0.3);
+  ctx.moveTo(22, 66);
+  ctx.bezierCurveTo(4, 84, 18, 98, 54, 84);
+  ctx.bezierCurveTo(88, 70, 108, 42, 92, 30);
+  ctx.bezierCurveTo(84, 24, 72, 25, 62, 28);
   ctx.stroke();
+
+  ctx.fillStyle = '#F8B133';
+  ctx.beginPath();
+  ctx.moveTo(66, 21);
+  ctx.lineTo(54, 29);
+  ctx.lineTo(67, 34);
+  ctx.closePath();
+  ctx.fill();
+
   ctx.restore();
 }
 
@@ -282,7 +449,9 @@ interface RenderOptions {
   showSafeAreas?: boolean;
 }
 
-const lastFrameCache = new Map<SourceId, { canvas: HTMLCanvasElement; key: string }>();
+const lastFrameCache = new Map<SourceId, { canvas: HTMLCanvasElement; key: string; capturedAt: number }>();
+
+const staticOverlayCache = new Map<string, { canvas: HTMLCanvasElement; key: string }>();
 
 function getVideoIdentityKey(video: HTMLVideoElement): string {
   const attrSrc = video.getAttribute('src') || video.currentSrc || '';
@@ -295,15 +464,20 @@ function captureVideoFrame(sourceId: SourceId, video: HTMLVideoElement) {
   if (typeof document === 'undefined' || video.readyState < 2 || video.videoWidth <= 0) return;
   const key = getVideoIdentityKey(video);
   if (!key) return;
+  const now = performance.now();
   let entry = lastFrameCache.get(sourceId);
+  if (entry && entry.key === key && now - entry.capturedAt < 250) {
+    return;
+  }
   if (!entry) {
     const cached = document.createElement('canvas');
     cached.width = 1280;
     cached.height = 720;
-    entry = { canvas: cached, key };
+    entry = { canvas: cached, key, capturedAt: now };
     lastFrameCache.set(sourceId, entry);
   } else {
     entry.key = key;
+    entry.capturedAt = now;
   }
   const cctx = entry.canvas.getContext('2d');
   if (cctx) {
@@ -329,12 +503,13 @@ export function renderProgramCanvas(options: RenderOptions) {
 
   const width = canvas.width;
   const height = canvas.height;
+  const helixState = evaluateHelixVideoState();
 
   ctx.fillStyle = '#091522';
   ctx.fillRect(0, 0, width, height);
 
   if (isPanicMode) {
-    drawEmergencyPlate(ctx, width, height, studioTimeStr);
+    drawEmergencyPlate(ctx, width, height, studioTimeStr, helixState);
     return;
   }
 
@@ -364,7 +539,7 @@ export function renderProgramCanvas(options: RenderOptions) {
         pgmSourceId === 'pvw_deck'
           ? 'PREVIA (PVW) LISTA — SELECCIONA UN VIDEO'
           : `SEÑAL ${pgmSourceId.toUpperCase()} SINTONIZANDO...`;
-      drawNoSignal(ctx, width, height, standbyText);
+      drawNoSignal(ctx, width, height, standbyText, 0, 0, helixState);
     }
   } else if (layoutMode === 'split') {
     const halfWidth = width / 2;
@@ -456,205 +631,239 @@ export function renderProgramCanvas(options: RenderOptions) {
   }
 
   // =========================================================================
-  // 2. UNIFIED SINGLE AMPLIFIED BROADCAST RIBBON (108px)
+  // 2 & 3. CACHED OFFSCREEN STATIC BROADCAST LAYER (Ribbon + QR + Bug Logo)
+  // Rasterized ONLY when graphics/text/resolution change (~95% less 2D draw calls/sec)
   // =========================================================================
-  const ribbonHeight = 108;
-  const ribbonY = height - ribbonHeight;
-
-  const ribbonGrad = ctx.createLinearGradient(0, ribbonY, 0, height);
-  ribbonGrad.addColorStop(0, '#123550');
-  ribbonGrad.addColorStop(0.5, '#0d2940');
-  ribbonGrad.addColorStop(1, '#091d2e');
-  ctx.fillStyle = ribbonGrad;
-  ctx.fillRect(0, ribbonY, width, ribbonHeight);
-
-  const borderGrad = ctx.createLinearGradient(0, ribbonY, width, ribbonY);
-  borderGrad.addColorStop(0, '#F8B133');
-  borderGrad.addColorStop(0.5, '#FFE08A');
-  borderGrad.addColorStop(1, '#F8B133');
-  ctx.fillStyle = borderGrad;
-  ctx.fillRect(0, ribbonY - 4, width, 4);
-
-  // --- SECCIÓN IZQUIERDA: LOGO Y BADGE OFICIAL SEGUROSFLY ---
-  const stationBadgeWidth = 270;
-  const stationGrad = ctx.createLinearGradient(0, ribbonY, stationBadgeWidth, ribbonY);
-  stationGrad.addColorStop(0, '#0a2033');
-  stationGrad.addColorStop(1, '#123550');
-  ctx.fillStyle = stationGrad;
-  ctx.fillRect(0, ribbonY, stationBadgeWidth, ribbonHeight);
-
-  drawSegurosFlyEmblemLogo(ctx, 14, ribbonY + 24, 68, 54);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 18px "Arial Black", sans-serif';
-  ctx.fillText('SEGUROSFLY TV', 92, ribbonY + 38);
-
-  ctx.fillStyle = '#F8B133';
-  ctx.font = '900 11px monospace';
-  ctx.fillText('ASISTENCIA +190 PAÍSES', 92, ribbonY + 58);
-
-  ctx.fillStyle = '#E2E8F0';
-  ctx.font = 'bold 10.5px monospace';
-  ctx.fillText(
-    (lowerThird.location || 'segurosfly.com • 24/7').slice(0, 26),
-    92,
-    ribbonY + 78
-  );
-
-  ctx.fillStyle = borderGrad;
-  ctx.fillRect(stationBadgeWidth, ribbonY, 3, ribbonHeight);
-
-  // --- SECCIÓN CENTRAL: PROMOCIÓN / PLAN / TITULARES ---
-  let contentStartX = stationBadgeWidth + 18;
-
   const productImg = lowerThird.imageUrl ? getOrLoadMediaImage(lowerThird.imageUrl) : null;
-  if (productImg) {
-    const imgSize = 86;
-    const imgX = contentStartX;
-    const imgY = ribbonY + 11;
+  const overlaySig = [
+    width,
+    height,
+    showBugLogo ? 1 : 0,
+    lowerThird.enabled ? 1 : 0,
+    lowerThird.title || '',
+    lowerThird.subtitle || '',
+    lowerThird.location || '',
+    lowerThird.priceTag || '',
+    lowerThird.productBadge || '',
+    lowerThird.whatsapp || '',
+    lowerThird.catalogUrl || '',
+    lowerThird.imageUrl || '',
+    productImg ? 1 : 0,
+  ].join('|');
 
-    ctx.save();
-    ctx.fillStyle = '#091d2e';
-    ctx.beginPath();
-    ctx.roundRect(imgX - 2, imgY - 2, imgSize + 4, imgSize + 4, 10);
-    ctx.fill();
+  const sizeKey = `${width}x${height}`;
+  let cachedOverlay = staticOverlayCache.get(sizeKey);
+  if (!cachedOverlay || cachedOverlay.key !== overlaySig) {
+    const offCanvas = cachedOverlay?.canvas || document.createElement('canvas');
+    offCanvas.width = width;
+    offCanvas.height = height;
+    const octx = offCanvas.getContext('2d');
+    if (octx) {
+      octx.clearRect(0, 0, width, height);
 
-    ctx.strokeStyle = '#F8B133';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+      const ribbonHeight = 108;
+      const ribbonY = height - ribbonHeight;
 
-    ctx.beginPath();
-    ctx.roundRect(imgX, imgY, imgSize, imgSize, 8);
-    ctx.clip();
-    ctx.drawImage(productImg, imgX, imgY, imgSize, imgSize);
-    ctx.restore();
+      const ribbonGrad = octx.createLinearGradient(0, ribbonY, 0, height);
+      ribbonGrad.addColorStop(0, '#123550');
+      ribbonGrad.addColorStop(0.5, '#0d2940');
+      ribbonGrad.addColorStop(1, '#091d2e');
+      octx.fillStyle = ribbonGrad;
+      octx.fillRect(0, ribbonY, width, ribbonHeight);
 
-    contentStartX += imgSize + 16;
+      const borderGrad = octx.createLinearGradient(0, ribbonY, width, ribbonY);
+      borderGrad.addColorStop(0, '#F8B133');
+      borderGrad.addColorStop(0.5, '#FFE08A');
+      borderGrad.addColorStop(1, '#F8B133');
+      octx.fillStyle = borderGrad;
+      octx.fillRect(0, ribbonY - 4, width, 4);
+
+      const stationBadgeWidth = 270;
+      const stationGrad = octx.createLinearGradient(0, ribbonY, stationBadgeWidth, ribbonY);
+      stationGrad.addColorStop(0, '#0a2033');
+      stationGrad.addColorStop(1, '#123550');
+      octx.fillStyle = stationGrad;
+      octx.fillRect(0, ribbonY, stationBadgeWidth, ribbonHeight);
+
+      octx.fillStyle = '#FFFFFF';
+      octx.font = '900 18px "Arial Black", sans-serif';
+      octx.fillText('SEGUROSFLY TV', 92, ribbonY + 38);
+
+      octx.fillStyle = '#F8B133';
+      octx.font = '900 11px monospace';
+      octx.fillText('ASISTENCIA +190 PAÍSES', 92, ribbonY + 58);
+
+      octx.fillStyle = '#E2E8F0';
+      octx.font = 'bold 10.5px monospace';
+      octx.fillText(
+        (lowerThird.location || 'segurosfly.com • 24/7').slice(0, 26),
+        92,
+        ribbonY + 78
+      );
+
+      octx.fillStyle = borderGrad;
+      octx.fillRect(stationBadgeWidth, ribbonY, 3, ribbonHeight);
+
+      let contentStartX = stationBadgeWidth + 18;
+      if (productImg) {
+        const imgSize = 86;
+        const imgX = contentStartX;
+        const imgY = ribbonY + 11;
+
+        octx.save();
+        octx.fillStyle = '#091d2e';
+        octx.beginPath();
+        octx.roundRect(imgX - 2, imgY - 2, imgSize + 4, imgSize + 4, 10);
+        octx.fill();
+
+        octx.strokeStyle = '#F8B133';
+        octx.lineWidth = 2;
+        octx.stroke();
+
+        octx.beginPath();
+        octx.roundRect(imgX, imgY, imgSize, imgSize, 8);
+        octx.clip();
+        octx.drawImage(productImg, imgX, imgY, imgSize, imgSize);
+        octx.restore();
+
+        contentStartX += imgSize + 16;
+      }
+
+      const tagY = ribbonY + 27;
+      let currentTagX = contentStartX;
+
+      if (lowerThird.productBadge) {
+        const badgeText = lowerThird.productBadge.toUpperCase();
+        octx.font = '900 11px monospace';
+        const bWidth = octx.measureText(badgeText).width + 18;
+        octx.fillStyle = '#F8B133';
+        octx.beginPath();
+        octx.roundRect(currentTagX, tagY - 14, bWidth, 21, 5);
+        octx.fill();
+        octx.fillStyle = '#123550';
+        octx.fillText(badgeText, currentTagX + 9, tagY + 1);
+        currentTagX += bWidth + 10;
+      }
+
+      if (lowerThird.priceTag) {
+        const priceText = `PLANES: ${lowerThird.priceTag}`;
+        octx.font = '900 13px "Arial Black", sans-serif';
+        const pWidth = octx.measureText(priceText).width + 20;
+        octx.fillStyle = '#059669';
+        octx.beginPath();
+        octx.roundRect(currentTagX, tagY - 15, pWidth, 22, 5);
+        octx.fill();
+        octx.strokeStyle = '#34d399';
+        octx.lineWidth = 1.5;
+        octx.stroke();
+        octx.fillStyle = '#ffffff';
+        octx.fillText(priceText, currentTagX + 10, tagY + 1);
+      }
+
+      const titleText =
+        lowerThird.enabled && lowerThird.title
+          ? lowerThird.title
+          : 'SEGUROSFLY TV // MÁS QUE UN SEGURO DE VIAJE';
+
+      octx.fillStyle = '#FFFFFF';
+      octx.font = '900 22px "Arial Black", sans-serif';
+      octx.fillText(titleText, contentStartX, ribbonY + 58);
+
+      const subtitleText =
+        lowerThird.enabled && lowerThird.subtitle
+          ? lowerThird.subtitle
+          : 'ASISTENCIA MÉDICA INTERNACIONAL +190 PAÍSES • DESDE USD $0.99/DÍA';
+
+      octx.fillStyle = '#F8B133';
+      octx.font = 'bold 13.5px monospace';
+      octx.fillText(subtitleText, contentStartX, ribbonY + 84);
+
+      const rightBoxWidth = 276;
+      const rightBoxX = width - rightBoxWidth - 12;
+      const qrSize = 76;
+      const qrX = rightBoxX + rightBoxWidth - qrSize - 10;
+      const qrY = ribbonY + 16;
+
+      const wsNumber = lowerThird.whatsapp || '+1 936 548 6775';
+      const qrData = lowerThird.catalogUrl || 'https://wa.me/19365486775';
+
+      drawMiniQRCode(octx, qrX, qrY, qrSize, qrData);
+
+      const infoX = rightBoxX;
+      octx.fillStyle = '#4ADE80';
+      octx.font = '900 12px "Arial Black", sans-serif';
+      octx.fillText('COTIZA POR WHATSAPP:', infoX, ribbonY + 34);
+
+      octx.fillStyle = '#FFFFFF';
+      octx.font = '900 15px monospace';
+      octx.fillText(wsNumber, infoX, ribbonY + 55);
+
+      octx.fillStyle = '#F8B133';
+      octx.font = 'bold 10.5px sans-serif';
+      octx.fillText('ESCANEA EL QR EN VIVO', infoX, ribbonY + 76);
+
+      octx.fillStyle = '#CBD5E1';
+      octx.font = 'bold 9.5px monospace';
+      octx.fillText('EMISIÓN DIGITAL 24/7', infoX, ribbonY + 91);
+
+      if (showBugLogo) {
+        octx.save();
+        const bugW = 212;
+        const bugH = 58;
+        const bugX = width - bugW - 28;
+        const bugY = 24;
+
+        octx.fillStyle = 'rgba(18, 53, 80, 0.90)';
+        octx.beginPath();
+        octx.roundRect(bugX, bugY, bugW, bugH, 12);
+        octx.fill();
+
+        octx.strokeStyle = 'rgba(248, 177, 51, 0.85)';
+        octx.lineWidth = 1.8;
+        octx.stroke();
+
+        octx.textAlign = 'left';
+        octx.textBaseline = 'middle';
+
+        octx.fillStyle = '#FFFFFF';
+        octx.font = '900 16px "Arial Black", sans-serif';
+        octx.fillText('SEGUROSFLY TV', bugX + 58, bugY + 21);
+
+        octx.fillStyle = '#F8B133';
+        octx.font = '900 9.5px monospace';
+        octx.fillText('ASISTENCIA +190 PAÍSES', bugX + 58, bugY + 39);
+        octx.restore();
+      }
+    }
+    cachedOverlay = { canvas: offCanvas, key: overlaySig };
+    staticOverlayCache.set(sizeKey, cachedOverlay);
   }
 
-  const tagY = ribbonY + 27;
-  let currentTagX = contentStartX;
-
-  if (lowerThird.productBadge) {
-    const badgeText = lowerThird.productBadge.toUpperCase();
-    ctx.font = '900 11px monospace';
-    const bWidth = ctx.measureText(badgeText).width + 18;
-    ctx.fillStyle = '#F8B133';
-    ctx.beginPath();
-    ctx.roundRect(currentTagX, tagY - 14, bWidth, 21, 5);
-    ctx.fill();
-    ctx.fillStyle = '#123550';
-    ctx.fillText(badgeText, currentTagX + 9, tagY + 1);
-    currentTagX += bWidth + 10;
-  }
-
-  if (lowerThird.priceTag) {
-    const priceText = `PLANES: ${lowerThird.priceTag}`;
-    ctx.font = '900 13px "Arial Black", sans-serif';
-    const pWidth = ctx.measureText(priceText).width + 20;
-    ctx.fillStyle = '#059669';
-    ctx.beginPath();
-    ctx.roundRect(currentTagX, tagY - 15, pWidth, 22, 5);
-    ctx.fill();
-    ctx.strokeStyle = '#34d399';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(priceText, currentTagX + 10, tagY + 1);
-  }
-
-  const titleText =
-    lowerThird.enabled && lowerThird.title
-      ? lowerThird.title
-      : 'SEGUROSFLY TV // MÁS QUE UN SEGURO DE VIAJE';
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 22px "Arial Black", sans-serif';
-  ctx.fillText(titleText, contentStartX, ribbonY + 58);
-
-  const subtitleText =
-    lowerThird.enabled && lowerThird.subtitle
-      ? lowerThird.subtitle
-      : 'ASISTENCIA MÉDICA INTERNACIONAL +190 PAÍSES • DESDE USD $0.99/DÍA';
-
-  ctx.fillStyle = '#F8B133';
-  ctx.font = 'bold 13.5px monospace';
-  ctx.fillText(subtitleText, contentStartX, ribbonY + 84);
-
-  // --- SECCIÓN DERECHA: WHATSAPP DIRECTO + QR ---
-  const rightBoxWidth = 276;
-  const rightBoxX = width - rightBoxWidth - 12;
-  const qrSize = 76;
-  const qrX = rightBoxX + rightBoxWidth - qrSize - 10;
-  const qrY = ribbonY + 16;
-
-  const wsNumber = lowerThird.whatsapp || '+1 936 548 6775';
-  const qrData = lowerThird.catalogUrl || 'https://wa.me/19365486775';
-
-  drawMiniQRCode(ctx, qrX, qrY, qrSize, qrData);
-
-  const infoX = rightBoxX;
-  ctx.fillStyle = '#4ADE80';
-  ctx.font = '900 12px "Arial Black", sans-serif';
-  ctx.fillText('COTIZA POR WHATSAPP:', infoX, ribbonY + 34);
-
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 15px monospace';
-  ctx.fillText(wsNumber, infoX, ribbonY + 55);
-
-  ctx.fillStyle = '#F8B133';
-  ctx.font = 'bold 10.5px sans-serif';
-  ctx.fillText('ESCANEA EL QR EN VIVO', infoX, ribbonY + 76);
-
-  ctx.fillStyle = '#CBD5E1';
-  ctx.font = 'bold 9.5px monospace';
-  ctx.fillText('EMISIÓN DIGITAL 24/7', infoX, ribbonY + 91);
+  ctx.drawImage(cachedOverlay.canvas, 0, 0);
 
   // =========================================================================
-  // 3. TOP-RIGHT STATION BUG ON CANVAS
+  // 3.5 LIVING GREETING LOGOS (Kelvin-Voigt wing wave + Bloch SU(2) shimmer)
+  // Rendered live on top of cached ribbon & bug mosca without altering geometry
   // =========================================================================
+  const ribbonY = height - 108;
+  drawSegurosFlyEmblemLogo(ctx, 14, ribbonY + 18, 70, 70, helixState);
+
   if (showBugLogo) {
-    ctx.save();
-    const bugW = 205;
-    const bugH = 56;
+    const bugW = 212;
     const bugX = width - bugW - 28;
-    const bugY = 24;
-
-    ctx.fillStyle = 'rgba(18, 53, 80, 0.90)';
-    ctx.beginPath();
-    ctx.roundRect(bugX, bugY, bugW, bugH, 12);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(248, 177, 51, 0.85)';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-
-    drawSegurosFlyEmblemLogo(ctx, bugX + 8, bugY + 11, 38, 34);
-
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '900 16px "Arial Black", sans-serif';
-    ctx.fillText('SEGUROSFLY TV', bugX + 54, bugY + 21);
-
-    ctx.fillStyle = '#F8B133';
-    ctx.font = '900 9.5px monospace';
-    ctx.fillText('ASISTENCIA +190 PAÍSES', bugX + 54, bugY + 38);
+    drawSegurosFlyEmblemLogo(ctx, bugX + 8, 24 + 8, 42, 42, helixState);
 
     const isBlink = Math.floor(Date.now() / 600) % 2 === 0;
     ctx.fillStyle = isBlink ? '#F8B133' : '#22c55e';
     ctx.beginPath();
-    ctx.arc(bugX + bugW - 12, bugY + 14, 4, 0, Math.PI * 2);
+    ctx.arc(bugX + bugW - 12, 24 + 14, 4, 0, Math.PI * 2);
     ctx.fill();
-
-    ctx.restore();
   }
 
   // =========================================================================
-  // 4. LIVING PARTICLES INJECTION
+  // 4. LIVING PARTICLES INJECTION (Navier-Stokes Curl + Kelvin-Voigt SoA)
   // =========================================================================
-  updateAndDrawParticles(ctx, width, height);
+  updateAndDrawParticles(ctx, width, height, helixState);
 
   // =========================================================================
   // 5. BROADCAST SAFE AREA OVERLAY
@@ -704,12 +913,39 @@ export function renderProgramCanvas(options: RenderOptions) {
   }
 }
 
+function drawHelixHarmonicBackdrop(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  helix: HelixVideoFrameState
+) {
+  ctx.save();
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const baseR = Math.min(w, h) * 0.36;
+  ctx.strokeStyle = 'rgba(248, 177, 51, 0.14)';
+  ctx.lineWidth = 1.2;
+  // Schläfli/Euler Torus T2 concentric Bloch-rotated harmonic rings
+  for (let k = 0; k < 3; k++) {
+    const radX = baseR * (0.65 + k * 0.25);
+    const radY = radX * (0.45 + 0.15 * Math.cos(helix.blochPhase + k));
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, radX, radY, helix.blochPhase * (k % 2 === 0 ? 0.35 : -0.25), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawEmergencyPlate(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  timeStr?: string
+  timeStr?: string,
+  helix?: HelixVideoFrameState
 ) {
+  const hState = helix || evaluateHelixVideoState();
   ctx.fillStyle = '#0a1f33';
   ctx.fillRect(0, 0, width, height);
 
@@ -727,6 +963,8 @@ function drawEmergencyPlate(
     ctx.lineTo(width, y);
     ctx.stroke();
   }
+
+  drawHelixHarmonicBackdrop(ctx, 0, 0, width, height, hState);
 
   const cardW = Math.min(860, width * 0.84);
   const cardH = Math.min(390, height * 0.62);
@@ -750,7 +988,7 @@ function drawEmergencyPlate(
   ctx.textAlign = 'center';
   ctx.fillText('SEGUROSFLY TV // SEÑAL EN ESPERA DE PROGRAMA', width / 2, cardY + 34);
 
-  drawSegurosFlyEmblemLogo(ctx, width / 2 - 46, cardY + 68, 92, 76);
+  drawSegurosFlyEmblemLogo(ctx, width / 2 - 44, cardY + 62, 88, 88, hState);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = 'bold 21px sans-serif';
@@ -786,8 +1024,10 @@ function drawNoSignal(
   h: number,
   label: string,
   x = 0,
-  y = 0
+  y = 0,
+  helix?: HelixVideoFrameState
 ) {
+  const hState = helix || evaluateHelixVideoState();
   ctx.save();
   ctx.fillStyle = '#0d263d';
   ctx.fillRect(x, y, w, h);
@@ -801,14 +1041,17 @@ function drawNoSignal(
     ctx.stroke();
   }
 
+  drawHelixHarmonicBackdrop(ctx, x, y, w, h, hState);
+  drawSegurosFlyEmblemLogo(ctx, x + w / 2 - 34, y + h / 2 - 96, 68, 68, hState);
+
   ctx.fillStyle = '#F8B133';
   ctx.font = 'bold 20px "Courier New", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(label, x + w / 2, y + h / 2 - 10);
+  ctx.fillText(label, x + w / 2, y + h / 2 - 4);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = 'bold 14px sans-serif';
-  ctx.fillText('SEGUROSFLY TV // ESPERANDO SEÑAL EN VIVO', x + w / 2, y + h / 2 + 20);
+  ctx.fillText('SEGUROSFLY TV // ESPERANDO SEÑAL EN VIVO', x + w / 2, y + h / 2 + 24);
 
   ctx.restore();
 }

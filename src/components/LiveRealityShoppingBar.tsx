@@ -661,7 +661,7 @@ export const LiveRealityShoppingBar: React.FC<LiveRealityShoppingBarProps> = ({
 
       {/* MODAL: CREATE / EDIT BANNER AD */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 cauchy-glass-modal flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-[#123550] border-2 border-[#F8B133] rounded-2xl p-5 sm:p-6 shadow-2xl text-left relative max-h-[95vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3.5 border-b border-[#2a547a] mb-4">
               <div className="flex items-center gap-3">

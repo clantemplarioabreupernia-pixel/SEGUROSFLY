@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, MessageCircle, Award, LogOut, FileText } from 'lucide-react';
-import { SegurosFlyLogo } from './SegurosFlyLogo';
+import { Clock, LogOut, FileText, Volume2, VolumeX, Radio } from 'lucide-react';
+import { SegurosFlyEmblem } from './SegurosFlyLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface StatusBarProps {
@@ -13,6 +13,8 @@ interface StatusBarProps {
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
+  isAudioUnmuted = false,
+  onToggleAudioUnmute,
   onOpenLogs,
   onLogout,
 }) => {
@@ -33,46 +35,44 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-white border-b-2 border-[#F8B133] shadow-md">
-      {/* Cinta superior corporativa SegurosFly */}
-      <div className="w-full bg-[#123550] text-white text-[12px] sm:text-sm font-bold py-2 px-3 sm:px-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 tracking-wide">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="text-[#F8B133]">✦</span>
-          <span>
-            CYBER WEEK: <strong className="text-[#F8B133]">70% OFF</strong> EN TU ASISTENCIA DE VIAJE
-          </span>
-        </span>
-        <span className="hidden md:inline-flex items-center gap-1.5">
-          <span className="text-[#F8B133]">✦</span>
-          <span>+2.900 VIAJEROS PROTEGIDOS • +190 PAÍSES • 24/7 ATENCIÓN INMEDIATA</span>
-        </span>
-        <span className="hidden sm:inline-flex items-center gap-1.5">
-          <span className="text-[#F8B133]">✦</span>
-          <span>RESPALDO KORIS &amp; LLOYD&apos;S OF LONDON</span>
-        </span>
-      </div>
-
-      {/* Barra de navegación oficial SegurosFly */}
-      <div className="max-w-[1680px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-        <SegurosFlyLogo size="md" showText={true} />
-
-        <nav className="hidden xl:flex items-center gap-6 text-sm font-extrabold text-[#123550]">
-          <span className="border-b-2 border-[#F8B133] pb-1">Turismo</span>
-          <span>Estudiantes</span>
-          <span>Negocios y Nómadas</span>
-          <span>Adulto Mayor</span>
-          <span>Viajes con Mascotas</span>
-          <span>eSIM &amp; Salas VIP</span>
-        </nav>
-
-        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-          <div className="hidden lg:inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#eef2f8] border border-[#cbd5e1] text-[#123550] text-[13px] font-extrabold">
-            <Award className="w-4 h-4 text-[#123550]" />
-            <span>Meta Verified • AirHelp</span>
+    <header className="sticky top-0 z-40 w-full cauchy-glass border-b-2 border-[#F8B133]">
+      <div className="max-w-[1880px] mx-auto px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        {/* Identidad compacta de operador */}
+        <div className="inline-flex items-center gap-2.5 min-w-0">
+          <div className="bg-white p-1 rounded-lg shadow-sm shrink-0">
+            <SegurosFlyEmblem sizePx={24} />
           </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-white font-extrabold text-sm sm:text-base tracking-tight whitespace-nowrap">
+              Seguros<span className="text-[#F8B133]">Fly</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[#0b2236] border border-[#F8B133]/60 text-[#F8B133] text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap">
+              <Radio className="w-3 h-3 text-red-400 animate-pulse" />
+              <span>MCR Operador</span>
+            </span>
+          </div>
+        </div>
 
-          <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#eef2f8] border border-[#cbd5e1] text-[#123550] text-[13px] sm:text-sm font-mono font-extrabold">
-            <Clock className="w-4 h-4 text-[#123550]" />
+        {/* Herramientas esenciales del operador */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          {onToggleAudioUnmute && (
+            <button
+              type="button"
+              onClick={onToggleAudioUnmute}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition cursor-pointer ${
+                isAudioUnmuted
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400'
+                  : 'bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] border-[#FFE08A]'
+              }`}
+              title={isAudioUnmuted ? 'Audio habilitado' : 'Activar sonido del estudio en el navegador'}
+            >
+              {isAudioUnmuted ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span>{isAudioUnmuted ? 'Audio ON' : 'Activar Audio'}</span>
+            </button>
+          )}
+
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0b2236] border border-[#2a547a] text-white text-xs font-mono font-extrabold">
+            <Clock className="w-3.5 h-3.5 text-[#F8B133]" />
             <span>{timeStr}</span>
           </div>
 
@@ -82,10 +82,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <button
               type="button"
               onClick={onOpenLogs}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#eef2f8] hover:bg-[#e2e8f0] border border-[#cbd5e1] text-[#123550] font-extrabold text-[13px] transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0b2236] hover:bg-[#1a496e] border border-[#2a547a] text-white font-bold text-xs transition cursor-pointer"
               title="Ver registro del servidor (logs/segurosfly-tv.log)"
             >
-              <FileText className="w-4 h-4" />
+              <FileText className="w-3.5 h-3.5 text-[#F8B133]" />
               <span className="hidden sm:inline">Logs</span>
             </button>
           )}
@@ -94,26 +94,16 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#eef2f8] hover:bg-red-50 border border-[#cbd5e1] hover:border-red-300 text-[#123550] hover:text-red-700 font-extrabold text-[13px] transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0b2236] hover:bg-red-700 border border-[#2a547a] hover:border-red-400 text-white font-bold text-xs transition cursor-pointer"
               title="Cerrar sesión de operador Master"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Salir</span>
             </button>
           )}
-
-          <a
-            href="https://wa.me/19365486775"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-xl bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-[13px] sm:text-sm whitespace-nowrap shrink-0 transition shadow-md"
-          >
-            <MessageCircle className="w-4 h-4" />
-            <span className="hidden sm:inline">Cotizar por WhatsApp</span>
-            <span className="sm:hidden">WhatsApp</span>
-          </a>
         </div>
       </div>
     </header>
   );
 };
+

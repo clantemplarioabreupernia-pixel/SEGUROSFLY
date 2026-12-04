@@ -620,8 +620,8 @@ async function startServer() {
           const result = await vite.transformRequest("/@vite/client");
           if (!result?.code) return next();
           const cleanCode = result.code.replace(
-            "transport.connect(createHMRHandler(handleMessage));",
-            "/* HMR disabled: WebSocket disabled cleanly */"
+            /const transport = normalizeModuleRunnerTransport\(\(\(\) => \{[\s\S]*?\}\)\(\)\);/,
+            "const transport = normalizeModuleRunnerTransport({ connect() {}, disconnect() {}, send() {} });"
           );
           return res.type("application/javascript").send(cleanCode);
         } catch {

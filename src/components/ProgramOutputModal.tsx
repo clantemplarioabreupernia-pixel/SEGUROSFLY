@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { LayoutMode, LowerThirdConfig, SourceId } from '../types';
 import { renderProgramCanvas } from '../utils/canvasRenderer';
+import { CauchyWebGLProcessor } from '../utils/cauchyWebgl';
+import { evaluateHelixVideoState } from '../services/helixMathRuntime';
 import {
   getAcousticAudioEnabled,
   toggleAcousticAudio,
@@ -41,6 +43,7 @@ interface ProgramOutputModalProps {
   onToggleAudioUnmute?: () => void;
   onOpenViewerModal?: () => void;
   roomId?: string;
+  cauchyGpuEnabled?: boolean;
 }
 
 export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
@@ -60,17 +63,44 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
   onToggleAudioUnmute,
   onOpenViewerModal,
   roomId = 'segurosfly-tv-live',
+  cauchyGpuEnabled = true,
 }) => {
   const [isRecording, setIsRecording] = useState(false);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [localBugLogo, setLocalBugLogo] = useState(showBugLogo);
+  const [localCauchyGpu, setLocalCauchyGpu] = useState(cauchyGpuEnabled);
+  const [cauchyReady, setCauchyReady] = useState(false);
   const [isAcousticOn, setIsAcousticOn] = useState(getAcousticAudioEnabled());
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cauchyCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cauchyGlRef = useRef<CauchyWebGLProcessor | null>(null);
+
+  useEffect(() => {
+    setLocalCauchyGpu(cauchyGpuEnabled);
+  }, [cauchyGpuEnabled]);
 
   useEffect(() => {
     return subscribeAcousticAudioState((enabled) => setIsAcousticOn(enabled));
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && localCauchyGpu && cauchyCanvasRef.current) {
+      if (!cauchyGlRef.current) {
+        cauchyGlRef.current = new CauchyWebGLProcessor();
+      }
+      setCauchyReady(cauchyGlRef.current.init(cauchyCanvasRef.current, true));
+    } else {
+      setCauchyReady(false);
+    }
+  }, [isOpen, localCauchyGpu]);
+
+  useEffect(() => {
+    return () => {
+      cauchyGlRef.current?.dispose();
+      cauchyGlRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
@@ -78,6 +108,7 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
     let animationFrameId: number;
 
     const renderLoop = () => {
+      const helix = evaluateHelixVideoState();
       if (canvasRef.current) {
         const ctx = canvasRef.current.getContext('2d');
         if (ctx) {
@@ -96,6 +127,20 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
             isPanicMode,
             stationName: 'SEGUROSFLY TV',
           });
+          if (localCauchyGpu && cauchyReady && cauchyGlRef.current && cauchyCanvasRef.current) {
+            cauchyGlRef.current.renderFrame(
+              canvasRef.current,
+              helix.cauchyA,
+              helix.cauchyB,
+              0.30,
+              {
+                timeSec: helix.timeSec,
+                blochPhase: helix.blochPhase,
+                curlEnergy: helix.curlEnergy,
+                weberGain: helix.weberContrastGain,
+              }
+            );
+          }
         }
       }
       animationFrameId = requestAnimationFrame(renderLoop);
@@ -115,17 +160,22 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
     tickerOffset,
     localBugLogo,
     isPanicMode,
+    localCauchyGpu,
+    cauchyReady,
   ]);
 
   if (!isOpen) return null;
 
   const startRecording = () => {
     setRecordError(null);
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const activeCanvas =
+      localCauchyGpu && cauchyReady && cauchyCanvasRef.current
+        ? cauchyCanvasRef.current
+        : canvasRef.current;
+    if (!activeCanvas) return;
 
     try {
-      const stream = canvas.captureStream(60);
+      const stream = activeCanvas.captureStream(60);
       const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9' });
 
       recordedChunksRef.current = [];
@@ -205,7 +255,7 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
           <a
             href={buildModeUrl('overlay')}
             target="_blank"
-            rel="noopener noreferrer"
+            rel="noopener"
             className="bg-[#0b2236] hover:bg-[#1a496d] text-white font-bold text-[13px] px-3.5 py-2 rounded-xl border border-[#35648c] inline-flex items-center gap-2 transition-all cursor-pointer"
             title="Abrir overlay gráfico en vivo en pantalla independiente"
           >
@@ -216,7 +266,7 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
           <a
             href={buildModeUrl('broadcast')}
             target="_blank"
-            rel="noopener noreferrer"
+            rel="noopener"
             className="bg-[#F8B133] hover:bg-[#ffc352] text-[#123550] font-extrabold text-[13px] px-3.5 py-2 rounded-xl inline-flex items-center gap-2 shadow transition-all cursor-pointer"
             title="Abrir señal limpia 16:9 sin bordes en ventana independiente"
           >
@@ -260,6 +310,20 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
           >
             {localBugLogo ? <Eye className="w-4 h-4 text-[#F8B133]" /> : <EyeOff className="w-4 h-4" />}
             <span>{localBugLogo ? 'Mosca ON' : 'Mosca OFF'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLocalCauchyGpu((prev) => !prev)}
+            className={`px-3 py-2 rounded-xl border text-[13px] font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              localCauchyGpu
+                ? 'bg-emerald-600 text-white border-emerald-400'
+                : 'bg-[#0b2236] text-slate-200 border-[#35648c]'
+            }`}
+            title="Activar óptica analítica Cauchy & leyes HELIX en GPU"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>{localCauchyGpu ? 'Óptica GPU ON' : 'Óptica GPU OFF'}</span>
           </button>
 
           {onToggleAudioUnmute && (
@@ -329,7 +393,17 @@ export const ProgramOutputModal: React.FC<ProgramOutputModalProps> = ({
           ref={canvasRef}
           width={1920}
           height={1080}
-          className="w-full h-full object-contain max-h-full aspect-video"
+          className={`w-full h-full object-contain max-h-full aspect-video ${
+            localCauchyGpu && cauchyReady ? 'hidden' : ''
+          }`}
+        />
+        <canvas
+          ref={cauchyCanvasRef}
+          width={1920}
+          height={1080}
+          className={`w-full h-full object-contain max-h-full aspect-video ${
+            localCauchyGpu && cauchyReady ? '' : 'hidden'
+          }`}
         />
 
         <div className="absolute top-3 left-3 bg-[#123550]/95 border border-[#F8B133] text-white text-[13px] font-extrabold px-3 py-1.5 rounded-xl shadow inline-flex items-center gap-2 pointer-events-none">

@@ -584,7 +584,7 @@ export const MobileReporterView: React.FC<MobileReporterViewProps> = ({
 
         {pocketLowerThird.enabled && (
           <div className="absolute bottom-44 left-3 right-3 z-20 pointer-events-none">
-            <div className="bg-[#123550]/95 border-l-4 border-[#F8B133] p-3 rounded-xl shadow-2xl backdrop-blur-md">
+            <div className="cauchy-glass border-l-4 border-[#F8B133] p-3 rounded-xl">
               <div className="flex items-center gap-2 text-[#F8B133] font-extrabold text-[13px] uppercase">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#F8B133] animate-ping" />
                 <span>{pocketLowerThird.location || 'SEGUROSFLY TV EN VIVO'}</span>

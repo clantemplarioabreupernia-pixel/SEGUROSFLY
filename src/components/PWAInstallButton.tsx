@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
-export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+export const PWAInstallButton: React.FC<{ compact?: boolean; className?: string }> = ({
+  compact = false,
+  className = '',
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -15,7 +18,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
       <button
         type="button"
         onClick={install}
-        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#123550] hover:bg-[#1a496d] text-[#F8B133] border border-[#F8B133] font-extrabold text-[13px] whitespace-nowrap shrink-0 transition shadow-sm cursor-pointer"
+        className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#123550] hover:bg-[#1a496d] text-[#F8B133] border border-[#F8B133] font-extrabold text-[13px] whitespace-nowrap shrink-0 transition shadow-sm cursor-pointer ${className}`}
         title="Instalar SEGUROSFLY TV en PC, Laptop, Tablet o Celular"
       >
         <Download className="w-4 h-4 shrink-0" />
@@ -37,7 +40,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center cauchy-glass-modal p-4">
             <div className="w-full max-w-sm rounded-2xl bg-[#123550] border-2 border-[#F8B133] p-5 text-white shadow-2xl relative">
               <button
                 type="button"

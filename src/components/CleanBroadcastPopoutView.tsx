@@ -3,6 +3,8 @@ import Peer, { DataConnection, MediaConnection } from 'peerjs';
 import { SourceId, LayoutMode, LowerThirdConfig, Channel } from '../types';
 import { CURATED_CHANNELS } from '../data/curatedChannels';
 import { renderProgramCanvas } from '../utils/canvasRenderer';
+import { CauchyWebGLProcessor } from '../utils/cauchyWebgl';
+import { evaluateHelixVideoState } from '../services/helixMathRuntime';
 import {
   Volume2,
   VolumeX,
@@ -15,6 +17,7 @@ import {
   Bell,
   BellOff,
   Grid,
+  Sparkles,
 } from 'lucide-react';
 import Hls from 'hls.js';
 import {
@@ -38,12 +41,56 @@ function sanitizeStoredUrl(key: string): string {
   }
 }
 
+interface SyncStateSnapshot {
+  type?: string;
+  pgmSourceId?: SourceId;
+  pvwSourceId?: SourceId;
+  pipSourceId?: SourceId;
+  layoutMode?: LayoutMode;
+  lowerThird?: LowerThirdConfig;
+  tickerText?: string;
+  showBugLogo?: boolean;
+  isPanicMode?: boolean;
+  currentChannel?: Channel;
+  mediaUrl?: string;
+  progUrl?: string;
+  cauchyGpuEnabled?: boolean;
+}
+
+function readStoredMcrSnapshot(): SyncStateSnapshot | null {
+  try {
+    const raw = localStorage.getItem('segurosfly_mcr_live_state_v1');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') return parsed as SyncStateSnapshot;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export const CleanBroadcastPopoutView: React.FC = () => {
+  const initialSnapshotRef = useRef<SyncStateSnapshot | null>(null);
+  if (initialSnapshotRef.current === null && typeof window !== 'undefined') {
+    initialSnapshotRef.current = readStoredMcrSnapshot() || {};
+  }
+  const initialSnap = initialSnapshotRef.current || {};
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cauchyCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cauchyGlRef = useRef<CauchyWebGLProcessor | null>(null);
+  const [cauchyGpuEnabled, setCauchyGpuEnabled] = useState<boolean>(
+    initialSnap.cauchyGpuEnabled !== undefined ? Boolean(initialSnap.cauchyGpuEnabled) : true
+  );
+  const [cauchyReady, setCauchyReady] = useState(false);
+
   const [isAudioUnmuted, setIsAudioUnmuted] = useState(true);
-  const [showBugLogo, setShowBugLogo] = useState(true);
+  const [showBugLogo, setShowBugLogo] = useState<boolean>(
+    initialSnap.showBugLogo !== undefined ? initialSnap.showBugLogo : true
+  );
   const [showTicker, setShowTicker] = useState(true);
   const [showSafeAreas, setShowSafeAreas] = useState(false);
+  const [isPanicMode, setIsPanicMode] = useState<boolean>(Boolean(initialSnap.isPanicMode));
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isAcousticOn, setIsAcousticOn] = useState(getAcousticAudioEnabled());
@@ -64,32 +111,42 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     return subscribeAcousticAudioState((enabled) => setIsAcousticOn(enabled));
   }, []);
 
-  const [pgmSourceId, setPgmSourceId] = useState<SourceId>('cam1');
-  const [pvwSourceId, setPvwSourceId] = useState<SourceId>('external');
-  const [pipSourceId, setPipSourceId] = useState<SourceId>('cam2');
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>('full');
-  const [activeMediaUrl, setActiveMediaUrl] = useState<string>(() =>
-    sanitizeStoredUrl('SEGUROSFLY_tv_active_media_url')
-  );
-  const [activeProgUrl, setActiveProgUrl] = useState<string>(() =>
-    sanitizeStoredUrl('SEGUROSFLY_tv_active_prog_url')
-  );
+  const [pgmSourceId, setPgmSourceId] = useState<SourceId>(initialSnap.pgmSourceId || 'cam1');
+  const [pvwSourceId, setPvwSourceId] = useState<SourceId>(initialSnap.pvwSourceId || 'external');
+  const [pipSourceId, setPipSourceId] = useState<SourceId>(initialSnap.pipSourceId || 'cam2');
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(initialSnap.layoutMode || 'full');
+  const [activeMediaUrl, setActiveMediaUrl] = useState<string>(() => {
+    if (typeof initialSnap.mediaUrl === 'string' && initialSnap.mediaUrl && !initialSnap.mediaUrl.includes('/media-segurosfly/viaje-')) {
+      return initialSnap.mediaUrl;
+    }
+    return sanitizeStoredUrl('SEGUROSFLY_tv_active_media_url');
+  });
+  const [activeProgUrl, setActiveProgUrl] = useState<string>(() => {
+    if (typeof initialSnap.progUrl === 'string' && initialSnap.progUrl && !initialSnap.progUrl.includes('/media-segurosfly/viaje-')) {
+      return initialSnap.progUrl;
+    }
+    return sanitizeStoredUrl('SEGUROSFLY_tv_active_prog_url');
+  });
   const [hasMasterLiveStream, setHasMasterLiveStream] = useState(false);
+  const [masterVideoReady, setMasterVideoReady] = useState(false);
   const [reconnectTick, setReconnectTick] = useState(0);
 
-  const [lowerThird, setLowerThird] = useState<LowerThirdConfig>({
-    enabled: true,
-    title: 'SEGUROSFLY TV // ASISTENCIA AL VIAJERO +190 PAÍSES',
-    subtitle: 'PLANES SMART, PLUS SCHENGEN Y MAX • WHATSAPP +1 936 548 6775',
-    location: 'COBERTURA GLOBAL 24/7 • segurosfly.com',
-    theme: 'SEGUROSFLY',
-    maskHeight: 'tall_broadcast',
-  });
-
-  const [tickerText, setTickerText] = useState(
-    'SEGUROSFLY TV // CANAL OFICIAL DE ASISTENCIA AL VIAJERO 24/7 EN +190 PAÍSES • WHATSAPP +1 936 548 6775'
+  const [lowerThird, setLowerThird] = useState<LowerThirdConfig>(
+    initialSnap.lowerThird || {
+      enabled: true,
+      title: 'SEGUROSFLY TV // ASISTENCIA AL VIAJERO +190 PAÍSES',
+      subtitle: 'PLANES SMART, PLUS SCHENGEN Y MAX • WHATSAPP +1 936 548 6775',
+      location: 'COBERTURA GLOBAL 24/7 • segurosfly.com',
+      theme: 'SEGUROSFLY',
+      maskHeight: 'tall_broadcast',
+    }
   );
-  const [tickerOffset, setTickerOffset] = useState(0);
+
+  const [tickerText, setTickerText] = useState<string>(
+    initialSnap.tickerText ||
+      'SEGUROSFLY TV // CANAL OFICIAL DE ASISTENCIA AL VIAJERO 24/7 EN +190 PAÍSES • WHATSAPP +1 936 548 6775'
+  );
+  const tickerOffset = 0;
 
   const masterLiveVideoRef = useRef<HTMLVideoElement | null>(null);
   const videoCam1Ref = useRef<HTMLVideoElement | null>(null);
@@ -98,11 +155,35 @@ export const CleanBroadcastPopoutView: React.FC = () => {
   const videoMediaRef = useRef<HTMLVideoElement | null>(null);
   const sourcesMapRef = useRef<Map<SourceId, HTMLVideoElement | null>>(new Map());
 
-  const [currentChannel, setCurrentChannel] = useState<Channel>(CURATED_CHANNELS[0]);
+  const [currentChannel, setCurrentChannel] = useState<Channel>(
+    initialSnap.currentChannel || CURATED_CHANNELS[0]
+  );
   const hlsInstanceRef = useRef<Hls | null>(null);
   const peerRef = useRef<Peer | null>(null);
   const dataConnRef = useRef<DataConnection | null>(null);
   const callRef = useRef<MediaConnection | null>(null);
+
+  const applySyncState = (data: SyncStateSnapshot) => {
+    if (!data || typeof data !== 'object') return;
+    if (data.pgmSourceId) setPgmSourceId(data.pgmSourceId);
+    if (data.pvwSourceId) setPvwSourceId(data.pvwSourceId);
+    if (data.pipSourceId) setPipSourceId(data.pipSourceId);
+    if (data.layoutMode) setLayoutMode(data.layoutMode);
+    if (data.lowerThird) setLowerThird(data.lowerThird);
+    if (data.tickerText) setTickerText(data.tickerText);
+    if (data.showBugLogo !== undefined) setShowBugLogo(data.showBugLogo);
+    if (data.isPanicMode !== undefined) setIsPanicMode(Boolean(data.isPanicMode));
+    if (data.currentChannel) setCurrentChannel(data.currentChannel);
+    if (typeof data.mediaUrl === 'string' && !data.mediaUrl.includes('/media-segurosfly/viaje-')) {
+      setActiveMediaUrl(data.mediaUrl);
+    }
+    if (typeof data.progUrl === 'string' && !data.progUrl.includes('/media-segurosfly/viaje-')) {
+      setActiveProgUrl(data.progUrl);
+    }
+    if (data.cauchyGpuEnabled !== undefined) {
+      setCauchyGpuEnabled(Boolean(data.cauchyGpuEnabled));
+    }
+  };
 
   // Connect directly to Master Studio PeerJS node to receive the exact live PGM composite stream
   useEffect(() => {
@@ -150,15 +231,25 @@ export const CleanBroadcastPopoutView: React.FC = () => {
           conn.send({ type: 'VIEWER_SUBSCRIBE', viewerPeerId: myId });
         });
 
+        conn.on('data', (raw: unknown) => {
+          if (isCancelled || !raw || typeof raw !== 'object') return;
+          const payload = raw as SyncStateSnapshot;
+          if (payload.type === 'SYNC_STATE' || payload.type === 'VIEWER_STATE_SYNC') {
+            applySyncState(payload);
+          }
+        });
+
         conn.on('close', () => {
           if (isCancelled) return;
           setHasMasterLiveStream(false);
+          setMasterVideoReady(false);
           retryTimer = setTimeout(() => setReconnectTick((t) => t + 1), 3000);
         });
 
         conn.on('error', () => {
           if (isCancelled) return;
           setHasMasterLiveStream(false);
+          setMasterVideoReady(false);
           retryTimer = setTimeout(() => setReconnectTick((t) => t + 1), 3500);
         });
       });
@@ -177,6 +268,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
             masterEl.muted = !isAudioUnmuted;
             masterEl.play().catch(() => {
               masterEl.muted = true;
+              setIsAudioUnmuted(false);
               masterEl.play().catch(() => {});
             });
           }
@@ -185,12 +277,14 @@ export const CleanBroadcastPopoutView: React.FC = () => {
         incomingCall.on('close', () => {
           if (isCancelled) return;
           setHasMasterLiveStream(false);
+          setMasterVideoReady(false);
         });
       });
 
       peer.on('error', () => {
         if (isCancelled) return;
         setHasMasterLiveStream(false);
+        setMasterVideoReady(false);
         retryTimer = setTimeout(() => setReconnectTick((t) => t + 1), 3500);
       });
     };
@@ -212,29 +306,33 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     };
   }, [roomId, reconnectTick]);
 
-  // BroadcastChannel state sync for instant same-browser updates and local audio/fallback sync
+  // BroadcastChannel + localStorage storage event state sync for instant updates across tabs
   useEffect(() => {
     let bc: BroadcastChannel | null = null;
+    const latestStored = readStoredMcrSnapshot();
+    if (latestStored) {
+      applySyncState(latestStored);
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'segurosfly_mcr_live_state_v1' && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as SyncStateSnapshot;
+          applySyncState(parsed);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
     try {
+      window.addEventListener('storage', handleStorage);
       bc = new BroadcastChannel('SEGUROSFLY_mcr_sync_channel');
       bc.onmessage = (event) => {
-        const data = event.data;
+        const data = event.data as SyncStateSnapshot | undefined;
         if (!data) return;
         if (data.type === 'SYNC_STATE') {
-          if (data.pgmSourceId) setPgmSourceId(data.pgmSourceId);
-          if (data.pvwSourceId) setPvwSourceId(data.pvwSourceId);
-          if (data.pipSourceId) setPipSourceId(data.pipSourceId);
-          if (data.layoutMode) setLayoutMode(data.layoutMode);
-          if (data.lowerThird) setLowerThird(data.lowerThird);
-          if (data.tickerText) setTickerText(data.tickerText);
-          if (data.showBugLogo !== undefined) setShowBugLogo(data.showBugLogo);
-          if (data.currentChannel) setCurrentChannel(data.currentChannel);
-          if (typeof data.mediaUrl === 'string' && !data.mediaUrl.includes('/media-segurosfly/viaje-')) {
-            setActiveMediaUrl(data.mediaUrl);
-          }
-          if (typeof data.progUrl === 'string' && !data.progUrl.includes('/media-segurosfly/viaje-')) {
-            setActiveProgUrl(data.progUrl);
-          }
+          applySyncState(data);
         }
       };
       bc.postMessage({ type: 'REQUEST_INITIAL_STATE' });
@@ -243,6 +341,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     }
 
     return () => {
+      window.removeEventListener('storage', handleStorage);
       if (bc) bc.close();
     };
   }, []);
@@ -262,18 +361,30 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     });
   };
 
-  // Keep mute state synchronized across master live stream and fallback videos
+  // Pause duplicate fallback decoders when live Master stream is active, and sync mute state
   useEffect(() => {
     if (masterLiveVideoRef.current) {
       masterLiveVideoRef.current.muted = !isAudioUnmuted;
     }
+    const isMediaActive = !hasMasterLiveStream && (pgmSourceId === 'media' || (layoutMode !== 'full' && pipSourceId === 'media'));
+    const isExtActive = !hasMasterLiveStream && (pgmSourceId === 'external' || (layoutMode !== 'full' && pipSourceId === 'external'));
     if (videoMediaRef.current) {
-      videoMediaRef.current.muted = hasMasterLiveStream || !isAudioUnmuted;
+      videoMediaRef.current.muted = hasMasterLiveStream || !isAudioUnmuted || !isMediaActive;
+      if (!isMediaActive && !videoMediaRef.current.paused) {
+        videoMediaRef.current.pause();
+      } else if (isMediaActive && videoMediaRef.current.paused && videoMediaRef.current.getAttribute('src')) {
+        playPopoutVideoSafely(videoMediaRef.current, isAudioUnmuted);
+      }
     }
     if (videoExtRef.current) {
-      videoExtRef.current.muted = hasMasterLiveStream || !isAudioUnmuted;
+      videoExtRef.current.muted = hasMasterLiveStream || !isAudioUnmuted || !isExtActive;
+      if (!isExtActive && !videoExtRef.current.paused) {
+        videoExtRef.current.pause();
+      } else if (isExtActive && videoExtRef.current.paused && videoExtRef.current.getAttribute('src')) {
+        playPopoutVideoSafely(videoExtRef.current, isAudioUnmuted);
+      }
     }
-  }, [isAudioUnmuted, hasMasterLiveStream]);
+  }, [isAudioUnmuted, hasMasterLiveStream, pgmSourceId, pipSourceId, layoutMode]);
 
   useEffect(() => {
     const video = videoMediaRef.current;
@@ -290,8 +401,9 @@ export const CleanBroadcastPopoutView: React.FC = () => {
       video.load();
     }
     video.loop = true;
-    playPopoutVideoSafely(video, isAudioUnmuted);
-  }, [activeMediaUrl, hasMasterLiveStream]);
+    const isMediaActive = pgmSourceId === 'media' || (layoutMode !== 'full' && pipSourceId === 'media');
+    playPopoutVideoSafely(video, isAudioUnmuted && isMediaActive);
+  }, [activeMediaUrl, hasMasterLiveStream, pgmSourceId, pipSourceId, layoutMode]);
 
   useEffect(() => {
     const video = videoExtRef.current;
@@ -303,6 +415,8 @@ export const CleanBroadcastPopoutView: React.FC = () => {
       hlsInstanceRef.current = null;
     }
 
+    const isExtActive = pgmSourceId === 'external' || (layoutMode !== 'full' && pipSourceId === 'external');
+
     if (Hls.isSupported() && streamUrl.includes('.m3u8')) {
       const hls = new Hls({
         enableWorker: true,
@@ -311,7 +425,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
       hls.loadSource(streamUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        playPopoutVideoSafely(video, isAudioUnmuted);
+        playPopoutVideoSafely(video, isAudioUnmuted && isExtActive);
       });
       hlsInstanceRef.current = hls;
     } else {
@@ -328,7 +442,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
         }
         video.loop = true;
         video.onended = null;
-        playPopoutVideoSafely(video, isAudioUnmuted);
+        playPopoutVideoSafely(video, isAudioUnmuted && isExtActive);
       }
     }
 
@@ -338,12 +452,14 @@ export const CleanBroadcastPopoutView: React.FC = () => {
         hlsInstanceRef.current = null;
       }
     };
-  }, [currentChannel, activeProgUrl, hasMasterLiveStream]);
+  }, [currentChannel, activeProgUrl, hasMasterLiveStream, pgmSourceId, pipSourceId, layoutMode]);
 
-  // Only open local webcam fallback if Master live WebRTC stream isn't active
+  // Only open local webcam fallback if Master live WebRTC stream isn't active AND cam1 is actually on PGM/PiP
   useEffect(() => {
     if (hasMasterLiveStream) return;
-    if (pgmSourceId !== 'cam1' && pvwSourceId !== 'cam1' && pipSourceId !== 'cam1') return;
+    const cam1Visible =
+      pgmSourceId === 'cam1' || (layoutMode !== 'full' && (pipSourceId === 'cam1' || pvwSourceId === 'cam1'));
+    if (!cam1Visible) return;
 
     let activeStream: MediaStream | null = null;
     const timer = setTimeout(() => {
@@ -365,16 +481,68 @@ export const CleanBroadcastPopoutView: React.FC = () => {
         activeStream.getTracks().forEach((t) => t.stop());
       }
     };
-  }, [pgmSourceId, pvwSourceId, pipSourceId, hasMasterLiveStream]);
+  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, hasMasterLiveStream]);
 
   useEffect(() => {
+    if (cauchyGpuEnabled && cauchyCanvasRef.current) {
+      if (!cauchyGlRef.current) {
+        cauchyGlRef.current = new CauchyWebGLProcessor();
+      }
+      setCauchyReady(cauchyGlRef.current.init(cauchyCanvasRef.current, true));
+    } else {
+      setCauchyReady(false);
+    }
+  }, [cauchyGpuEnabled]);
+
+  useEffect(() => {
+    return () => {
+      cauchyGlRef.current?.dispose();
+      cauchyGlRef.current = null;
+    };
+  }, []);
+
+  const useDirectGpuVideo =
+    hasMasterLiveStream &&
+    masterVideoReady &&
+    !showSafeAreas &&
+    !isRecording &&
+    !(cauchyGpuEnabled && cauchyReady);
+
+  useEffect(() => {
+    // Zero-Copy optimization only when Optical GPU shader is explicitly turned off
+    if (useDirectGpuVideo) return;
+
     let animId: number;
     const render = () => {
-      if (canvasRef.current) {
+      const helix = evaluateHelixVideoState();
+      const masterEl = masterLiveVideoRef.current;
+      const canUseMasterEl =
+        hasMasterLiveStream && masterEl && masterEl.readyState >= 2 && masterEl.videoWidth > 0;
+
+      if (
+        canUseMasterEl &&
+        cauchyGpuEnabled &&
+        cauchyReady &&
+        cauchyGlRef.current &&
+        !showSafeAreas &&
+        !isRecording
+      ) {
+        cauchyGlRef.current.renderFrame(
+          masterEl,
+          helix.cauchyA,
+          helix.cauchyB,
+          0.30,
+          {
+            timeSec: helix.timeSec,
+            blochPhase: helix.blochPhase,
+            curlEnergy: helix.curlEnergy,
+            weberGain: helix.weberContrastGain,
+          }
+        );
+      } else if (canvasRef.current) {
         const ctx = canvasRef.current.getContext('2d');
         if (ctx) {
-          const masterEl = masterLiveVideoRef.current;
-          if (hasMasterLiveStream && masterEl && masterEl.readyState >= 2) {
+          if (canUseMasterEl) {
             const w = canvasRef.current.width;
             const h = canvasRef.current.height;
             ctx.fillStyle = '#071624';
@@ -405,9 +573,25 @@ export const CleanBroadcastPopoutView: React.FC = () => {
               tickerText: showTicker ? tickerText : '',
               tickerOffset,
               showBugLogo,
+              isPanicMode,
               stationName: 'SEGUROSFLY TV',
               showSafeAreas,
             });
+          }
+
+          if (cauchyGpuEnabled && cauchyReady && cauchyGlRef.current) {
+            cauchyGlRef.current.renderFrame(
+              canvasRef.current,
+              helix.cauchyA,
+              helix.cauchyB,
+              0.30,
+              {
+                timeSec: helix.timeSec,
+                blochPhase: helix.blochPhase,
+                curlEnergy: helix.curlEnergy,
+                weberGain: helix.weberContrastGain,
+              }
+            );
           }
         }
       }
@@ -416,6 +600,7 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     render();
     return () => cancelAnimationFrame(animId);
   }, [
+    useDirectGpuVideo,
     hasMasterLiveStream,
     pgmSourceId,
     pvwSourceId,
@@ -423,18 +608,14 @@ export const CleanBroadcastPopoutView: React.FC = () => {
     pipSourceId,
     lowerThird,
     tickerText,
-    tickerOffset,
     showBugLogo,
     showTicker,
     showSafeAreas,
+    isPanicMode,
+    cauchyGpuEnabled,
+    cauchyReady,
+    isRecording,
   ]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTickerOffset((prev) => (prev > 4500 ? 0 : prev + 2.5));
-    }, 16);
-    return () => clearInterval(interval);
-  }, []);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -447,10 +628,13 @@ export const CleanBroadcastPopoutView: React.FC = () => {
   };
 
   const startRecording = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const activeCanvas =
+      cauchyGpuEnabled && cauchyReady && cauchyCanvasRef.current
+        ? cauchyCanvasRef.current
+        : canvasRef.current;
+    if (!activeCanvas) return;
     try {
-      const stream = canvas.captureStream(60);
+      const stream = activeCanvas.captureStream(60);
       const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9' });
       recordedChunksRef.current = [];
       recorder.ondataavailable = (e) => {
@@ -481,30 +665,64 @@ export const CleanBroadcastPopoutView: React.FC = () => {
 
   return (
     <div className="relative w-screen h-screen bg-black overflow-hidden select-none flex items-center justify-center">
-      <video ref={masterLiveVideoRef} className="hidden" playsInline autoPlay muted={!isAudioUnmuted} />
-      <video ref={videoCam1Ref} className="hidden" preload="metadata" playsInline muted />
-      <video ref={videoCam2Ref} className="hidden" preload="metadata" playsInline muted />
+      <video ref={videoCam1Ref} className="fixed w-px h-px opacity-0 pointer-events-none" preload="metadata" playsInline muted />
+      <video ref={videoCam2Ref} className="fixed w-px h-px opacity-0 pointer-events-none" preload="metadata" playsInline muted />
       <video
         ref={videoExtRef}
-        className="hidden"
+        className="fixed w-px h-px opacity-0 pointer-events-none"
         preload="metadata"
         playsInline
         muted={hasMasterLiveStream || !isAudioUnmuted}
         autoPlay
       />
-      <video ref={videoMediaRef} className="hidden" preload="metadata" playsInline muted />
+      <video ref={videoMediaRef} className="fixed w-px h-px opacity-0 pointer-events-none" preload="metadata" playsInline muted />
 
       <div className="relative w-full h-full max-w-[177.78vh] max-h-[56.25vw] aspect-video flex items-center justify-center overflow-hidden">
+        <video
+          ref={masterLiveVideoRef}
+          onLoadedData={() => {
+            if (masterLiveVideoRef.current && masterLiveVideoRef.current.videoWidth > 0) {
+              setMasterVideoReady(true);
+            }
+          }}
+          onPlaying={() => {
+            if (masterLiveVideoRef.current && masterLiveVideoRef.current.videoWidth > 0) {
+              setMasterVideoReady(true);
+            }
+          }}
+          className={
+            useDirectGpuVideo
+              ? 'w-full h-full object-contain cursor-none'
+              : 'fixed w-px h-px opacity-0 pointer-events-none'
+          }
+          playsInline
+          autoPlay
+          muted={!isAudioUnmuted}
+        />
         <canvas
           ref={canvasRef}
           width={1920}
           height={1080}
-          className="w-full h-full object-cover cursor-none"
+          className={
+            useDirectGpuVideo || (cauchyGpuEnabled && cauchyReady)
+              ? 'hidden'
+              : 'w-full h-full object-cover cursor-none'
+          }
+        />
+        <canvas
+          ref={cauchyCanvasRef}
+          width={1920}
+          height={1080}
+          className={
+            !useDirectGpuVideo && cauchyGpuEnabled && cauchyReady
+              ? 'w-full h-full object-cover cursor-none'
+              : 'hidden'
+          }
         />
       </div>
 
       {/* Barra minimalista auto-ocultable de señal limpia */}
-      <div className="absolute top-3 right-3 opacity-0 hover:opacity-100 transition-opacity duration-300 flex flex-wrap items-center gap-2 bg-[#123550]/95 backdrop-blur-md p-2.5 rounded-2xl border-2 border-[#F8B133] shadow-2xl z-50">
+      <div className="absolute top-3 right-3 opacity-0 hover:opacity-100 transition-opacity duration-300 flex flex-wrap items-center gap-2 cauchy-glass p-2.5 rounded-2xl border-2 border-[#F8B133] z-50">
         <div className="inline-flex items-center gap-2 px-2.5 text-[13px] text-white font-extrabold">
           <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
           <span>Señal Limpia · PGM 1080p</span>
@@ -521,6 +739,20 @@ export const CleanBroadcastPopoutView: React.FC = () => {
         >
           {isAudioUnmuted ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           <span>{isAudioUnmuted ? 'Audio ON' : 'Activar Audio'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCauchyGpuEnabled((prev) => !prev)}
+          className={`px-3 py-1.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+            cauchyGpuEnabled
+              ? 'bg-emerald-600 text-white border-emerald-400'
+              : 'bg-[#0b2236] text-slate-200 border-[#35648c]'
+          }`}
+          title="Activar óptica analítica Cauchy y leyes HELIX en GPU"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>{cauchyGpuEnabled ? 'Óptica GPU ON' : 'Óptica GPU OFF'}</span>
         </button>
 
         <button

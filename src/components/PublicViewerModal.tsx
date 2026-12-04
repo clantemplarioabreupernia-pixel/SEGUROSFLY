@@ -56,7 +56,7 @@ export const PublicViewerModal: React.FC<PublicViewerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 select-none">
+    <div className="fixed inset-0 cauchy-glass-modal z-50 flex items-center justify-center p-4 select-none">
       <div className="bg-[#123550] border-2 border-[#F8B133] rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto text-left">
         <button
           type="button"

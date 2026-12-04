@@ -118,7 +118,7 @@ export const SegurosFlyLivingOverlay: React.FC = () => {
       {/* LAYER 2: TOP STATION BRANDING */}
       <div className="absolute top-4 left-6 right-6 z-20 pointer-events-none flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
-          <div className="bg-[#123550]/95 backdrop-blur-md border-2 border-[#F8B133] px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-3">
+          <div className="cauchy-glass border-2 border-[#F8B133] px-4 py-2.5 rounded-2xl flex items-center gap-3">
             <img
               src={SEGUROSFLYLogoUrl}
               alt="SegurosFly TV Logo"
@@ -137,14 +137,14 @@ export const SegurosFlyLivingOverlay: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-[#123550]/90 backdrop-blur-sm border border-[#35648c] px-3.5 py-1.5 rounded-xl text-[13px] text-white inline-flex items-center gap-2">
+          <div className="cauchy-glass-deep border border-[#35648c] px-3.5 py-1.5 rounded-xl text-[13px] text-white inline-flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[#F8B133] shrink-0" />
             <span>Respaldo Internacional Koris General Insurance &amp; Lloyd&apos;s of London</span>
           </div>
         </div>
 
         {/* Right Status HUD */}
-        <div className="bg-[#123550]/95 backdrop-blur-md border-2 border-[#F8B133] p-3 rounded-2xl shadow-xl text-[13px] flex items-center gap-4">
+        <div className="cauchy-glass border-2 border-[#F8B133] p-3 rounded-2xl text-[13px] flex items-center gap-4">
           <div className="flex flex-col">
             <span className="text-slate-200 font-bold uppercase">Cobertura</span>
             <span className="text-[#F8B133] font-extrabold">+190 Países</span>
@@ -238,7 +238,7 @@ export const SegurosFlyLivingOverlay: React.FC = () => {
           )}
         </AnimatePresence>
 
-        <div className="w-full bg-[#123550]/95 backdrop-blur-lg border-2 border-[#F8B133] rounded-2xl overflow-hidden shadow-2xl flex relative">
+        <div className="w-full cauchy-glass border-2 border-[#F8B133] rounded-2xl overflow-hidden flex relative">
           <div className="bg-[#F8B133] text-[#123550] px-6 py-3.5 inline-flex items-center font-extrabold text-base sm:text-lg tracking-wide uppercase shrink-0 gap-2">
             <Radio className="w-5 h-5 animate-pulse" />
             <span>SEGUROSFLY TV</span>
@@ -263,7 +263,7 @@ export const SegurosFlyLivingOverlay: React.FC = () => {
 
       {/* OVERLAY QUICK CONTROLS */}
       <div className="absolute top-4 right-4 z-50 flex flex-col gap-2 opacity-10 hover:opacity-100 transition-opacity duration-300 pointer-events-auto">
-        <div className="bg-[#123550] backdrop-blur-md border-2 border-[#F8B133] p-4 rounded-2xl shadow-2xl flex flex-col gap-3 w-72 text-[13px]">
+        <div className="cauchy-glass border-2 border-[#F8B133] p-4 rounded-2xl flex flex-col gap-3 w-72 text-[13px]">
           <div className="text-[#F8B133] uppercase font-extrabold border-b border-[#2a547a] pb-2 flex items-center justify-between">
             <span>Control Overlay TV</span>
             <span className="px-2 py-0.5 bg-[#0b2236] text-white rounded-lg">1080p</span>

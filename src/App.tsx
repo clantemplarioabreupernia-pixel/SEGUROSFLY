@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Peer, { MediaConnection, DataConnection } from 'peerjs';
-import { StatusBar } from './components/StatusBar';
 import { Multiviewer } from './components/Multiviewer';
 import { TBarSwitcher } from './components/TBarSwitcher';
 import { AudioConsole } from './components/AudioConsole';
@@ -16,6 +15,10 @@ import { CleanBroadcastPopoutView } from './components/CleanBroadcastPopoutView'
 import { SegurosFlyLivingOverlay } from './components/SegurosFlyOverlayView';
 import { StudioCamNarrationBar } from './components/StudioCamNarrationBar';
 import { DiagnosticPanel } from './components/DiagnosticPanel';
+import { AssetLedgerPanel } from './components/AssetLedgerPanel';
+import { createSignedEmissionReceipt, loadMerkleAssets } from './utils/merkleAssetLedger';
+import { globalFormalLogicGuard } from './services/segurosFlyCore';
+import { encodeHelixBinaryPacket } from './services/helixMathRuntime';
 
 import { MasterControlBar } from './components/MasterControlBar';
 import { LiveRealityShoppingBar } from './components/LiveRealityShoppingBar';
@@ -43,6 +46,19 @@ import {
   QueuedPreviewItem,
 } from './types';
 import Hls from 'hls.js';
+import {
+  Radio,
+  Calendar,
+  Film,
+  Volume2,
+  Type,
+  ShoppingBag,
+  Activity,
+  ArrowLeft,
+  ShieldCheck,
+} from 'lucide-react';
+
+type StudioDrawerId = 'schedule' | 'media' | 'audio' | 'cg' | 'shopping' | 'ledger' | 'diagnostic';
 
 const INITIAL_MEDIA_CLIPS: MediaClip[] = [];
 
@@ -188,6 +204,17 @@ export default function App() {
   const [mediaSyncVersion, setMediaSyncVersion] = useState<number>(0);
   const [pvwQueuedMeta, setPvwQueuedMeta] = useState<QueuedPreviewItem | null>(null);
   const [isPanicMode, setIsPanicMode] = useState<boolean>(false);
+  const [showBugLogo, setShowBugLogo] = useState<boolean>(true);
+  const [cauchyGpuEnabled, setCauchyGpuEnabled] = useState<boolean>(true);
+  const [receiptsVersion, setReceiptsVersion] = useState<number>(0);
+  const onAirSessionRef = useRef<{
+    sessionKey: string;
+    sourceBus: SourceId;
+    title: string;
+    sponsor: string;
+    assetId?: string;
+    startedAt: number;
+  } | null>(null);
 
   // External free channel streams & Curated Grid
   const [channelList, setChannelList] = useState<Channel[]>(CURATED_CHANNELS);
@@ -204,6 +231,8 @@ export default function App() {
   const activeCallRef = useRef<MediaConnection | null>(null);
   const activeDataConnRef = useRef<DataConnection | null>(null);
   const viewerConnsRef = useRef<Map<string, DataConnection>>(new Map());
+  const broadcastConnsRef = useRef<Map<string, DataConnection>>(new Map());
+  const activePeerMediaCallsRef = useRef<Map<string, number>>(new Map());
   const pgmCanvasElRef = useRef<HTMLCanvasElement | null>(null);
 
   // Video Elements Map for Canvas Engine (cam1: PC Studio, cam2: Mobile, external: Programación, media: Comerciales)
@@ -230,7 +259,8 @@ export default function App() {
     } catch (_) {}
     return INITIAL_TICKER_ITEMS;
   });
-  const [tickerOffset, setTickerOffset] = useState(0);
+  const tickerOffset = 0;
+  const helixSeqRef = useRef<number>(0);
 
   // Scrub any stale template capsule URLs from localStorage on boot
   useEffect(() => {
@@ -340,8 +370,8 @@ export default function App() {
   // Audio Monitor selector (Red Review Screen PGM vs Cue vs Solo Source)
   const [audioMonitorSource, setAudioMonitorSource] = useState<'pgm' | 'pvw' | SourceId>('pgm');
 
-  // Diagnostic panel & Modals state
-  const [isDiagnosticOpen, setIsDiagnosticOpen] = useState(false);
+  // Collapsible Cockpit Drawers & Modals state (keeps secondary tools out of main live scroll)
+  const [activeDrawer, setActiveDrawer] = useState<StudioDrawerId | null>(null);
   const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
   const [isProgramModalOpen, setIsProgramModalOpen] = useState(false);
 
@@ -376,17 +406,39 @@ export default function App() {
     }
   };
 
-  // Handler to unpause/unlock HTML5 audio (audio routing effect handles exact mute/volume per channel)
-  const handleToggleAudioUnmute = () => {
-    const nextState = !isAudioUnmuted;
+  // Handler to unpause/unlock HTML5 audio and sync audioChannels so React mixer effect never mutes it back
+  const activateOrToggleAudio = (explicitTarget?: 'pgm' | 'pvw') => {
+    const switchingTarget = Boolean(explicitTarget && audioMonitorSource !== explicitTarget);
+    const nextState = explicitTarget
+      ? (switchingTarget || !isAudioUnmuted ? true : false)
+      : !isAudioUnmuted;
+
+    const effectiveMonitorMode = explicitTarget ?? audioMonitorSource;
+    if (explicitTarget && audioMonitorSource !== explicitTarget) {
+      setAudioMonitorSource(explicitTarget);
+    }
     setIsAudioUnmuted(nextState);
 
     const monitorTargetId: SourceId =
-      audioMonitorSource === 'pvw'
+      effectiveMonitorMode === 'pvw'
         ? pvwSourceId
-        : audioMonitorSource === 'pgm'
+        : effectiveMonitorMode === 'pgm'
         ? pgmSourceId
-        : audioMonitorSource;
+        : effectiveMonitorMode;
+
+    const effectiveBusId: SourceId =
+      monitorTargetId === 'pvw_deck' && pvwQueuedMeta ? pvwQueuedMeta.targetBus : monitorTargetId;
+
+    if (nextState) {
+      setAudioChannels((prev) =>
+        prev.map((c) => {
+          if (c.id === 'master' || c.id === effectiveBusId) {
+            return { ...c, muted: false, solo: false, volume: c.volume < 0.2 ? 0.9 : c.volume };
+          }
+          return c.solo ? { ...c, solo: false } : c;
+        })
+      );
+    }
 
     sourcesMapRef.current.forEach((video, id) => {
       if (!video) return;
@@ -402,6 +454,8 @@ export default function App() {
       }
     });
   };
+
+  const handleToggleAudioUnmute = () => activateOrToggleAudio();
 
   // Helper to generate animated broadcast standby feed for CAM 2
   const resetCam2ToStandby = () => {
@@ -822,12 +876,20 @@ export default function App() {
     if (!canvas || typeof canvas.captureStream !== 'function') return null;
     try {
       const stream = canvas.captureStream(30);
-      const pgmVideo = sourcesMapRef.current.get(pgmSourceId);
+      stream.getVideoTracks().forEach((track) => {
+        try {
+          if ('contentHint' in track) track.contentHint = 'motion';
+        } catch {}
+      });
+      const activePgmId = peerContextRef.current.pgmSourceId;
+      const pgmVideo = sourcesMapRef.current.get(activePgmId);
       if (pgmVideo) {
         if (pgmVideo.srcObject instanceof MediaStream) {
           pgmVideo.srcObject.getAudioTracks().forEach((track) => {
             try {
-              stream.addTrack(track.clone());
+              const cloned = track.clone();
+              if ('contentHint' in cloned) cloned.contentHint = 'music';
+              stream.addTrack(cloned);
             } catch {}
           });
         } else {
@@ -839,7 +901,9 @@ export default function App() {
             const elStream = videoWithCapture.captureStream?.() || videoWithCapture.mozCaptureStream?.();
             elStream?.getAudioTracks().forEach((track) => {
               try {
-                stream.addTrack(track.clone());
+                const cloned = track.clone();
+                if ('contentHint' in cloned) cloned.contentHint = 'music';
+                stream.addTrack(cloned);
               } catch {}
             });
           } catch {}
@@ -864,6 +928,9 @@ export default function App() {
     layoutMode,
     lowerThird,
     fullTickerText,
+    showBugLogo,
+    isPanicMode,
+    currentChannel,
     mediaClips,
     scheduleItems,
     isAudioUnmuted,
@@ -879,6 +946,9 @@ export default function App() {
     layoutMode,
     lowerThird,
     fullTickerText,
+    showBugLogo,
+    isPanicMode,
+    currentChannel,
     mediaClips,
     scheduleItems,
     isAudioUnmuted,
@@ -1002,42 +1072,93 @@ export default function App() {
               viewerConnsRef.current.set(conn.peer, conn);
               setViewerCount(viewerConnsRef.current.size);
             }
+            if (isBroadcastOutput) {
+              broadcastConnsRef.current.set(conn.peer, conn);
+            }
 
-            conn.on('open', () => {
+            const dispatchLiveStreamToPeer = (targetPeerId: string) => {
+              const now = Date.now();
+              const lastCalledAt = activePeerMediaCallsRef.current.get(targetPeerId) || 0;
+              if (now - lastCalledAt < 1800) return;
+              const liveStream = buildLiveMasterStream();
+              if (liveStream && peerInstance) {
+                activePeerMediaCallsRef.current.set(targetPeerId, now);
+                try {
+                  const mediaCall = peerInstance.call(targetPeerId, liveStream, {
+                    metadata: { role: 'master-broadcast' },
+                  });
+                  setTimeout(() => {
+                    try {
+                      const pc = mediaCall?.peerConnection;
+                      if (!pc) return;
+                      pc.getSenders().forEach((sender) => {
+                        if (sender.track?.kind === 'video') {
+                          const params = sender.getParameters();
+                          params.degradationPreference = 'maintain-framerate';
+                          if (!params.encodings || params.encodings.length === 0) {
+                            params.encodings = [{}];
+                          }
+                          params.encodings[0].maxBitrate = 3_500_000;
+                          sender.setParameters(params).catch(() => {});
+                        }
+                      });
+                    } catch {}
+                  }, 600);
+                } catch {}
+              }
+            };
+
+            const sendOutputSync = () => {
               const ctx = peerContextRef.current;
+              const mediaVideo = sourcesMapRef.current.get('media');
+              const extVideo = sourcesMapRef.current.get('external');
               if (isViewer) {
                 conn.send({
                   type: 'VIEWER_STATE_SYNC',
                   pgmSourceId: ctx.pgmSourceId,
+                  isPanicMode: ctx.isPanicMode,
                   lowerThird: ctx.lowerThird,
                   tickerText: ctx.fullTickerText,
                 });
               }
-              const liveStream = buildLiveMasterStream();
-              if (liveStream && peerInstance) {
-                try {
-                  peerInstance.call(conn.peer, liveStream, { metadata: { role: 'master-broadcast' } });
-                } catch {}
+              if (isBroadcastOutput) {
+                conn.send({
+                  type: 'SYNC_STATE',
+                  pgmSourceId: ctx.pgmSourceId,
+                  pvwSourceId: ctx.pvwSourceId,
+                  pipSourceId: ctx.pipSourceId,
+                  layoutMode: ctx.layoutMode,
+                  lowerThird: ctx.lowerThird,
+                  tickerText: ctx.fullTickerText,
+                  showBugLogo: ctx.showBugLogo,
+                  isPanicMode: ctx.isPanicMode,
+                  currentChannel: ctx.currentChannel,
+                  mediaUrl: mediaVideo?.src || '',
+                  progUrl: extVideo?.src || '',
+                });
               }
+            };
+
+            conn.on('open', () => {
+              sendOutputSync();
+              dispatchLiveStreamToPeer(conn.peer);
             });
 
             conn.on('data', (raw: any) => {
               if (raw && raw.type === 'VIEWER_SUBSCRIBE') {
-                const liveStream = buildLiveMasterStream();
-                if (liveStream && peerInstance) {
-                  try {
-                    peerInstance.call(raw.viewerPeerId || conn.peer, liveStream, {
-                      metadata: { role: 'master-broadcast' },
-                    });
-                  } catch {}
-                }
+                sendOutputSync();
+                dispatchLiveStreamToPeer(raw.viewerPeerId || conn.peer);
               }
             });
 
             conn.on('close', () => {
+              activePeerMediaCallsRef.current.delete(conn.peer);
               if (isViewer) {
                 viewerConnsRef.current.delete(conn.peer);
                 setViewerCount(viewerConnsRef.current.size);
+              }
+              if (isBroadcastOutput) {
+                broadcastConnsRef.current.delete(conn.peer);
               }
             });
 
@@ -1147,6 +1268,13 @@ export default function App() {
         } catch {}
       });
       viewerConnsRef.current.clear();
+      broadcastConnsRef.current.forEach((bc) => {
+        try {
+          bc.close();
+        } catch {}
+      });
+      broadcastConnsRef.current.clear();
+      activePeerMediaCallsRef.current.clear();
       if (peerInstance) {
         try {
           peerInstance.destroy();
@@ -1194,6 +1322,11 @@ export default function App() {
 
   // Switcher Cut / Take Execution (zero-reload A/B swap when pvw_deck is cued, or direct PVW <-> PGM swap)
   const handleExecuteCut = () => {
+    setIsAudioUnmuted(true);
+    if (audioMonitorSource === 'pvw') {
+      setAudioMonitorSource('pgm');
+    }
+
     if (pvwSourceId === 'pvw_deck' && pvwQueuedMeta) {
       const targetBus = pvwQueuedMeta.targetBus;
       const pvwDeckVideo = sourcesMapRef.current.get('pvw_deck');
@@ -1215,8 +1348,9 @@ export default function App() {
           pvwDeckVideo.onended = () => onMediaEndedRef.current();
         }
         busVideo.onended = null;
+        busVideo.muted = true;
         busVideo.pause();
-        playVideoSafely(pvwDeckVideo, isAudioUnmuted);
+        playVideoSafely(pvwDeckVideo, true);
       }
 
       if (targetBus === 'external') {
@@ -1226,19 +1360,21 @@ export default function App() {
         try {
           localStorage.setItem('SEGUROSFLY_tv_active_prog_url', pvwQueuedMeta.url);
         } catch (_) {}
-        setAudioChannels((prev) =>
-          prev.map((c) => (c.id === 'external' ? { ...c, muted: false, volume: 0.9 } : { ...c, muted: true }))
-        );
       } else {
         setActiveClipId(pvwQueuedMeta.clipId || null);
         setCurrentlyPlayingClipId(pvwQueuedMeta.clipId || null);
         try {
           localStorage.setItem('SEGUROSFLY_tv_active_media_url', pvwQueuedMeta.url);
         } catch (_) {}
-        setAudioChannels((prev) =>
-          prev.map((c) => (c.id === 'media' ? { ...c, muted: false, volume: 1 } : { ...c, muted: true }))
-        );
       }
+
+      setAudioChannels((prev) =>
+        prev.map((c) => {
+          if (c.id === 'master') return { ...c, muted: false, solo: false };
+          if (c.id === targetBus) return { ...c, muted: false, solo: false, volume: c.volume < 0.2 ? 0.9 : c.volume };
+          return { ...c, muted: true, solo: false };
+        })
+      );
 
       setLowerThird({
         enabled: true,
@@ -1284,17 +1420,18 @@ export default function App() {
         } catch (_) {}
       }
       if (targetVideo.getAttribute('src') || targetVideo.srcObject) {
-        playVideoSafely(targetVideo, isAudioUnmuted);
+        playVideoSafely(targetVideo, true);
       }
     }
 
-    if (targetToStart === 'external' || targetToStart === 'media') {
-      setAudioChannels((prev) =>
-        prev.map((c) =>
-          c.id === targetToStart ? { ...c, muted: false, volume: 0.9 } : { ...c, muted: true }
-        )
-      );
-    }
+    const activeAudioBus = targetToStart === 'pvw_deck' && pvwQueuedMeta ? pvwQueuedMeta.targetBus : targetToStart;
+    setAudioChannels((prev) =>
+      prev.map((c) => {
+        if (c.id === 'master') return { ...c, muted: false, solo: false };
+        if (c.id === activeAudioBus) return { ...c, muted: false, solo: false, volume: c.volume < 0.2 ? 0.9 : c.volume };
+        return { ...c, muted: true, solo: false };
+      })
+    );
 
     const prevPgm = pgmSourceId;
     setPgmSourceId(targetToStart);
@@ -1302,7 +1439,18 @@ export default function App() {
   };
 
   const handleSelectPgmAndGoLive = (src: SourceId) => {
+    setIsAudioUnmuted(true);
+    if (audioMonitorSource === 'pvw') {
+      setAudioMonitorSource('pgm');
+    }
     setPgmSourceId(src);
+    setAudioChannels((prev) =>
+      prev.map((c) => {
+        if (c.id === 'master') return { ...c, muted: false, solo: false };
+        if (c.id === src) return { ...c, muted: false, solo: false, volume: c.volume < 0.2 ? 0.9 : c.volume };
+        return { ...c, muted: true, solo: false };
+      })
+    );
     const targetVideo = sourcesMapRef.current.get(src);
     if (targetVideo) {
       if (!targetVideo.getAttribute('src') && !targetVideo.srcObject) {
@@ -1323,7 +1471,7 @@ export default function App() {
         } catch (_) {}
       }
       if (targetVideo.getAttribute('src') || targetVideo.srcObject) {
-        playVideoSafely(targetVideo, isAudioUnmuted);
+        playVideoSafely(targetVideo, true);
       }
     }
   };
@@ -1474,25 +1622,40 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
     sendMasterSyncState();
+    const mediaVideo = sourcesMapRef.current.get('media');
+    const extVideo = sourcesMapRef.current.get('external');
     viewerConnsRef.current.forEach((conn) => {
       if (conn.open) {
         conn.send({
           type: 'VIEWER_STATE_SYNC',
           pgmSourceId,
+          isPanicMode,
           lowerThird,
           tickerText: fullTickerText,
         });
       }
     });
-  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, lowerThird, fullTickerText, currentlyPlayingItemId, activeClipId]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTickerOffset((prev) => (prev > 2800 ? -200 : prev + 1.8));
-    }, 30);
-    return () => clearInterval(interval);
-  }, []);
+    broadcastConnsRef.current.forEach((conn) => {
+      if (conn.open) {
+        conn.send({
+          type: 'SYNC_STATE',
+          pgmSourceId,
+          pvwSourceId,
+          pipSourceId,
+          layoutMode,
+          lowerThird,
+          tickerText: fullTickerText,
+          showBugLogo,
+          isPanicMode,
+          currentChannel,
+          mediaUrl: mediaVideo?.src || '',
+          progUrl: extVideo?.src || '',
+        });
+      }
+    });
+  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, lowerThird, fullTickerText, showBugLogo, isPanicMode, currentChannel, currentlyPlayingItemId, activeClipId, mediaSyncVersion, isReporterMode, isViewerMode, isBroadcastPopout, isLiveOverlay, authToken]);
 
   // Real-time Audio Mixer Routing (PGM vs PVW Headphones Cue + Per-channel volume/mute/solo + Pause idle decoders)
   useEffect(() => {
@@ -1581,6 +1744,11 @@ export default function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
+        return;
+      }
+
+      if (e.code === 'Escape') {
+        setActiveDrawer(null);
         return;
       }
 
@@ -1690,10 +1858,87 @@ export default function App() {
     );
   };
 
-  const [showBugLogo, setShowBugLogo] = useState<boolean>(true);
-
-  // Synchronize MCR states with Popout Clean Broadcast Window via BroadcastChannel
+  // Automatic Cryptographic On-Air Session Accounting (ECDSA P-256 Signed Receipts)
   useEffect(() => {
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
+
+    globalFormalLogicGuard.validateBusTransition(pgmSourceId, 'pgm');
+
+    let currentTitle = 'Cámara Estudio 1';
+    let currentSponsor = 'SEGUROSFLY STUDIO';
+    let currentAssetId: string | undefined;
+
+    if (pgmSourceId === 'cam2') {
+      currentTitle = mobileReporterName || 'Corresponsal Móvil';
+    } else if (pgmSourceId === 'external') {
+      const prog = scheduleItems.find((s) => s.id === currentlyPlayingItemId);
+      currentTitle = prog?.title || currentChannel.name || 'Programación 24/7';
+      currentSponsor = prog?.sponsor || 'SEGUROSFLY TV';
+      currentAssetId = prog?.id;
+    } else if (pgmSourceId === 'media') {
+      const clip = mediaClips.find((c) => c.id === activeClipId);
+      currentTitle = clip?.title || 'Bloque Comercial';
+      currentSponsor = clip?.sponsor || 'PAUTA COMERCIAL';
+      currentAssetId = clip?.id;
+    }
+
+    const nextSessionKey = `${pgmSourceId}:${currentAssetId || ''}:${currentTitle}`;
+    const prev = onAirSessionRef.current;
+
+    if (prev && prev.sessionKey !== nextSessionKey) {
+      const now = Date.now();
+      if (now - prev.startedAt >= 2000) {
+        const matchedAsset = prev.assetId
+          ? loadMerkleAssets().find((a) => a.assetId === prev.assetId)
+          : undefined;
+        createSignedEmissionReceipt({
+          assetTitle: prev.title,
+          sourceBus: prev.sourceBus,
+          merkleRoot: matchedAsset?.merkleRoot,
+          sponsor: prev.sponsor,
+          startedAt: prev.startedAt,
+          endedAt: now,
+        })
+          .then(() => setReceiptsVersion((v) => v + 1))
+          .catch(() => {});
+      }
+      onAirSessionRef.current = {
+        sessionKey: nextSessionKey,
+        sourceBus: pgmSourceId,
+        title: currentTitle,
+        sponsor: currentSponsor,
+        assetId: currentAssetId,
+        startedAt: now,
+      };
+    } else if (!prev) {
+      onAirSessionRef.current = {
+        sessionKey: nextSessionKey,
+        sourceBus: pgmSourceId,
+        title: currentTitle,
+        sponsor: currentSponsor,
+        assetId: currentAssetId,
+        startedAt: Date.now(),
+      };
+    }
+  }, [
+    pgmSourceId,
+    currentlyPlayingItemId,
+    activeClipId,
+    authToken,
+    isReporterMode,
+    isViewerMode,
+    isBroadcastPopout,
+    isLiveOverlay,
+    mobileReporterName,
+    scheduleItems,
+    mediaClips,
+    currentChannel.name,
+  ]);
+
+  // Synchronize MCR states with Popout Clean Broadcast Window via BroadcastChannel & localStorage snapshot
+  useEffect(() => {
+    if (isReporterMode || isViewerMode || isBroadcastPopout || isLiveOverlay || !authToken) return;
+
     let bc: BroadcastChannel | null = null;
     try {
       bc = new BroadcastChannel('SEGUROSFLY_mcr_sync_channel');
@@ -1702,20 +1947,41 @@ export default function App() {
       const currentMediaUrl = mediaVideo?.src || '';
       const currentProgUrl = extVideo?.src || '';
 
+      const buildSyncPayload = () => ({
+        type: 'SYNC_STATE' as const,
+        pgmSourceId,
+        pvwSourceId,
+        pipSourceId,
+        layoutMode,
+        lowerThird,
+        tickerText: fullTickerText,
+        showBugLogo,
+        isPanicMode,
+        cauchyGpuEnabled,
+        currentChannel,
+        mediaUrl: currentMediaUrl,
+        progUrl: currentProgUrl,
+        updatedAt: Date.now(),
+      });
+
       const sendSync = () => {
-        bc?.postMessage({
-          type: 'SYNC_STATE',
+        const payload = buildSyncPayload();
+        helixSeqRef.current += 1;
+        const binPacket = encodeHelixBinaryPacket({
           pgmSourceId,
           pvwSourceId,
           pipSourceId,
           layoutMode,
-          lowerThird,
-          tickerText: fullTickerText,
+          isPanicMode,
           showBugLogo,
-          currentChannel,
-          mediaUrl: currentMediaUrl,
-          progUrl: currentProgUrl,
+          cauchyGpuEnabled,
+          sequence: helixSeqRef.current,
         });
+        try {
+          localStorage.setItem('segurosfly_mcr_live_state_v1', JSON.stringify(payload));
+        } catch (_) {}
+        bc?.postMessage(payload);
+        bc?.postMessage({ type: 'HELIX_BIN_FRAME', packet: binPacket });
       };
 
       bc.onmessage = (e) => {
@@ -1730,7 +1996,26 @@ export default function App() {
     return () => {
       if (bc) bc.close();
     };
-  }, [pgmSourceId, pvwSourceId, pipSourceId, layoutMode, lowerThird, fullTickerText, showBugLogo, currentChannel, currentlyPlayingItemId, activeClipId, mediaSyncVersion]);
+  }, [
+    pgmSourceId,
+    pvwSourceId,
+    pipSourceId,
+    layoutMode,
+    lowerThird,
+    fullTickerText,
+    showBugLogo,
+    isPanicMode,
+    cauchyGpuEnabled,
+    currentChannel,
+    currentlyPlayingItemId,
+    activeClipId,
+    mediaSyncVersion,
+    isReporterMode,
+    isViewerMode,
+    isBroadcastPopout,
+    isLiveOverlay,
+    authToken,
+  ]);
 
   // If in live public viewer mode (opened on phone or web to watch what the world sees)
   if (isViewerMode) {
@@ -1820,410 +2105,485 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] text-[#123550] font-sans flex flex-col pb-12 selection:bg-[#F8B133] selection:text-[#123550] relative z-0">
-      <div className="absolute inset-0 z-[-1]">
+    <div className="min-h-screen lg:h-[100dvh] lg:overflow-hidden bg-transparent text-[#123550] font-sans flex flex-col selection:bg-[#F8B133] selection:text-[#123550] relative z-0">
+      <div className="fixed inset-0 z-[-1] pointer-events-none">
         <SEGUROSFLYTvPC />
       </div>
-      {/* Top Header Status Bar */}
-      <StatusBar
-        nodeName="CENTRAL GLOBAL 24/7 • +190 PAÍSES"
-        isLive={true}
-        isAudioUnmuted={isAudioUnmuted}
-        onToggleAudioUnmute={handleToggleAudioUnmute}
-        onOpenLogs={handleFetchServerLogs}
-        onLogout={() => setAuthToken(null)}
-      />
+      <main className="flex-1 min-h-0 max-w-[1920px] w-full mx-auto px-2 sm:px-3.5 pt-1.5 pb-2 flex flex-col gap-3">
+        {/* ========================================================================= */}
+        {/* FRANJA SUPERIOR FIJA: MONITORES PVW/PGM + RIELES LATERALES DE OPERADOR   */}
+        {/* ========================================================================= */}
+        <section className="shrink-0 w-full z-30">
+          <FloatingMcrDock
+            pgmSourceId={pgmSourceId}
+            pvwSourceId={pvwSourceId}
+            layoutMode={layoutMode}
+            pipSourceId={pipSourceId}
+            sourcesMap={sourcesMapRef.current}
+            lowerThird={lowerThird}
+            tickerText={fullTickerText}
+            tickerOffset={tickerOffset}
+            showBugLogo={isGraphicsActive}
+            isPanicMode={isPanicMode}
+            pvwQueuedMeta={pvwQueuedMeta}
+            scheduleItems={scheduleItems}
+            mediaClips={mediaClips}
+            onCuePreviewVideo={handleCuePreviewVideo}
+            audioMonitorSource={audioMonitorSource}
+            onSelectAudioMonitorSource={setAudioMonitorSource}
+            isAudioUnmuted={isAudioUnmuted}
+            onToggleAudioUnmute={handleToggleAudioUnmute}
+            onMonitorAudioClick={activateOrToggleAudio}
+            onExecuteCut={handleExecuteCut}
+            onOpenViewerModal={() => setIsViewerModalOpen(true)}
+            viewerCount={viewerCount}
+            roomId={roomId}
+            onPgmCanvasMount={(el) => {
+              pgmCanvasElRef.current = el;
+            }}
+            cauchyGpuEnabled={cauchyGpuEnabled}
+            onToggleCauchyGpu={() => setCauchyGpuEnabled((prev) => !prev)}
+            onOpenLogs={handleFetchServerLogs}
+            onLogout={() => setAuthToken(null)}
+          />
+        </section>
 
-      <main className="flex-1 max-w-[1720px] w-full mx-auto px-3 sm:px-5 py-3">
-        {/* Global Audio Helper Banner if Muted */}
-        {!isAudioUnmuted && (
-          <div className="mb-3 flex justify-end">
-            <div className="inline-flex flex-wrap items-center gap-3 px-4 py-2.5 rounded-2xl bg-[#123550] border-2 border-[#F8B133] text-white text-[13px] sm:text-sm shadow-lg">
-              <span className="font-extrabold text-[#F8B133]">
-                Audio silenciado por el navegador:
-              </span>
-              <span className="hidden sm:inline text-white/90 font-medium">
-                Haz clic para escuchar la pantalla roja de revisión y la emisión en vivo.
-              </span>
-              <button
-                onClick={handleToggleAudioUnmute}
-                className="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-[13px] uppercase tracking-wider transition cursor-pointer shadow-sm"
-              >
-                Activar Sonido
-              </button>
-            </div>
-          </div>
-        )}
+        {/* ========================================================================= */}
+        {/* ZONA INFERIOR DESPLAZABLE: CONTROLES Y MÓDULOS (LAS PANTALLAS NO SE MUEVEN) */}
+        {/* ========================================================================= */}
+        <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto flex flex-col gap-3 pb-3 pr-0.5 text-center">
 
-        {/* RESPONSIVE SPLIT LAYOUT: MONITORS FIRST ON MOBILE/TABLET, SIDE-BY-SIDE 50/50 ON PC/LAPTOP */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start my-2">
-          
-          {/* ========================================================================= */}
-          {/* LADO IZQUIERDO EN PC (ORDER 2 EN MÓVIL/TABLET): MATRIZ Y PANELES          */}
-          {/* ========================================================================= */}
-          <div className="lg:col-span-6 order-2 lg:order-1 flex flex-col gap-4 text-center">
-            
-            {/* 1. MASTER MULTIVIEWER (MATRIZ DE FUENTES CAM 1, CAM 2, SEÑAL 3, MEDIA 4) */}
-            <Multiviewer
-              pgmSourceId={pgmSourceId}
-              pvwSourceId={pvwSourceId}
-              layoutMode={layoutMode}
-              pipSourceId={pipSourceId}
-              sourcesMap={sourcesMapRef.current}
-              lowerThird={lowerThird}
-              tickerText={fullTickerText}
-              tickerOffset={tickerOffset}
-              showBugLogo={isGraphicsActive}
-              selectedExternalChannel={externalChannel}
-              currentChannelName={currentChannel.name}
-              scheduleItems={scheduleItems}
-              mediaClips={mediaClips}
-              pvwQueuedMeta={pvwQueuedMeta}
-              onChangeExternalChannel={loadExternalStream}
-              onConnectCustomExternalUrl={handleConnectCustomExternalUrl}
-              onCueCustomExternalUrl={(url) =>
-                handleCuePreviewVideo({
-                  url,
-                  title: 'STREAM / VIDEO EXTERNO EN PREVIA',
-                  category: 'STREAM EN VIVO',
-                  targetBus: 'external',
-                })
-              }
-              onCuePreviewVideo={handleCuePreviewVideo}
-              onSelectPvw={setPvwSourceId}
-              onSelectPgm={handleSelectPgmAndGoLive}
-              onOpenMobileModal={() => setIsMobileModalOpen(true)}
-              isPhoneConnected={isPhoneConnected}
-              reporterName={mobileReporterName}
-            />
+            {/* BARRA DE MÓDULOS REPLEGABLES */}
+            <nav
+              aria-label="Módulos del estudio"
+              className="w-full cauchy-glass border-2 border-[#F8B133]/70 rounded-2xl px-2.5 py-2"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveDrawer(null)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold uppercase tracking-wide transition cursor-pointer border ${
+                    activeDrawer === null
+                      ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A] shadow-sm'
+                      : 'bg-[#0b2236] hover:bg-[#1a496e] text-white border-[#295478]'
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5 shrink-0" />
+                  <span>Consola en Vivo</span>
+                </button>
 
-            {/* 1.2 T-BAR SWITCHER & TRANSITION CONTROLS */}
-            <TBarSwitcher
-              pgmSourceId={pgmSourceId}
-              pvwSourceId={pvwSourceId}
-              layoutMode={layoutMode}
-              pipSourceId={pipSourceId}
-              isPanicMode={isPanicMode}
-              playoutMode={playoutMode}
-              autoReturnToStudio={autoReturnToStudio}
-              isPhoneConnected={isPhoneConnected}
-              reporterName={mobileReporterName}
-              pvwQueuedMeta={pvwQueuedMeta}
-              onOpenMobileModal={() => setIsMobileModalOpen(true)}
-              onSelectPvw={setPvwSourceId}
-              onSelectPgm={handleSelectPgmAndGoLive}
-              onSelectPip={setPipSourceId}
-              onSetLayoutMode={setLayoutMode}
-              onExecuteCut={handleExecuteCut}
-              onExecuteAuto={handleExecuteCut}
-              onTogglePanicMode={() => setIsPanicMode((prev) => !prev)}
-              onTogglePlayoutMode={() =>
-                setPlayoutMode((prev) => (prev === 'autopilot' ? 'manual' : 'autopilot'))
-              }
-              onToggleAutoReturn={() => setAutoReturnToStudio((prev) => !prev)}
-              onTriggerCommercialBreak={() => {
-                const clip = mediaClips[0];
-                if (clip) handlePlayClipOnAir(clip);
-              }}
-            />
+                {(
+                  [
+                    {
+                      id: 'schedule' as StudioDrawerId,
+                      label: `Videoteca (${scheduleItems.length})`,
+                      Icon: Calendar,
+                    },
+                    {
+                      id: 'media' as StudioDrawerId,
+                      label: `Comerciales (${mediaClips.length})`,
+                      Icon: Film,
+                    },
+                    {
+                      id: 'audio' as StudioDrawerId,
+                      label: 'Audio y Mic',
+                      Icon: Volume2,
+                    },
+                    {
+                      id: 'cg' as StudioDrawerId,
+                      label: 'Cintillos',
+                      Icon: Type,
+                    },
+                    {
+                      id: 'shopping' as StudioDrawerId,
+                      label: 'Vitrina Planes',
+                      Icon: ShoppingBag,
+                    },
+                    {
+                      id: 'ledger' as StudioDrawerId,
+                      label: 'Activos y Merkle',
+                      Icon: ShieldCheck,
+                    },
+                    {
+                      id: 'diagnostic' as StudioDrawerId,
+                      label: 'Diagnóstico',
+                      Icon: Activity,
+                    },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const isOpen = activeDrawer === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setActiveDrawer((prev) => (prev === id ? null : id))}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                        isOpen
+                          ? 'bg-emerald-500 text-[#0b2236] border-emerald-300 font-extrabold shadow-sm'
+                          : 'bg-[#0b2236] hover:bg-[#1a496e] text-slate-100 border-[#295478]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
 
-            {/* OPERATIONAL CONTROL BAR */}
-            <MasterControlBar
-              isPhoneConnected={isPhoneConnected}
-              onOpenMobileModal={() => setIsMobileModalOpen(true)}
-              isDiagnosticOpen={isDiagnosticOpen}
-              onToggleDiagnostic={() => setIsDiagnosticOpen(!isDiagnosticOpen)}
-              onOpenProgramModal={() => setIsProgramModalOpen(true)}
-              isAudioUnmuted={isAudioUnmuted}
-              onToggleAudioUnmute={handleToggleAudioUnmute}
-              isCameraActive={isCameraActive}
-              onToggleCamera={() => {
-                const videoCam1 = sourcesMapRef.current.get('cam1');
-                if (videoCam1 && videoCam1.srcObject instanceof MediaStream) {
-                  const tracks = videoCam1.srcObject.getVideoTracks();
-                  tracks.forEach((t) => (t.enabled = !t.enabled));
-                  setIsCameraActive(tracks.some((t) => t.enabled));
-                }
-              }}
-              isMicActive={isMicActive}
-              onToggleMic={() => {
-                const videoCam1 = sourcesMapRef.current.get('cam1');
-                if (videoCam1 && videoCam1.srcObject instanceof MediaStream) {
-                  const tracks = videoCam1.srcObject.getAudioTracks();
-                  tracks.forEach((t) => (t.enabled = !t.enabled));
-                  setIsMicActive(tracks.some((t) => t.enabled));
-                }
-              }}
-              onRefreshSignals={handleRefreshAllSignals}
-              onSwitchToReporter={() => setIsReporterMode(true)}
-              isGraphicsActive={isGraphicsActive}
-              onToggleGraphics={() => setIsGraphicsActive(!isGraphicsActive)}
-            />
-
-            {/* 1.5 VITRINA COMERCIAL DE ASISTENCIA AL VIAJERO */}
-            <LiveRealityShoppingBar
-              lowerThird={lowerThird}
-              onPutProductOnAir={(title, subtitle, location, extra) => {
-                setLowerThird({
-                  enabled: true,
-                  title,
-                  subtitle,
-                  location,
-                  theme: 'gold',
-                  maskHeight: 'tall_broadcast',
-                  imageUrl: extra?.imageUrl,
-                  priceTag: extra?.priceTag ?? 'DESDE USD $0.99/DIA',
-                  whatsapp: extra?.whatsapp ?? '+1 936 548 6775',
-                  catalogUrl: extra?.catalogUrl,
-                  productBadge: extra?.productBadge,
-                });
-              }}
-              onSetSoldOutOnAir={(productName) => {
-                setLowerThird({
-                  enabled: true,
-                  title: `ÚLTIMOS CUPOS DISPONIBLES — ${productName}`,
-                  subtitle: 'COTIZA POR WHATSAPP +1 936 548 6775 • COBERTURA +190 PAÍSES',
-                  location: 'COBERTURA +190 PAÍSES • segurosfly.com',
-                  theme: 'gold',
-                  priceTag: 'DESDE USD $0.99/DIA',
-                  whatsapp: '+1 936 548 6775',
-                  maskHeight: 'tall_broadcast',
-                  productBadge: 'DESTACADO',
-                });
-              }}
-              onSendCustomLiveMessage={(msg) => {
-                setLowerThird({
-                  enabled: true,
-                  title: msg,
-                  subtitle: 'ASISTENCIA AL VIAJERO EN VIVO • WHATSAPP +1 936 548 6775',
-                  location: 'COBERTURA +190 PAÍSES • segurosfly.com',
-                  theme: 'SEGUROSFLY',
-                  priceTag: 'DESDE USD $0.99/DIA',
-                  whatsapp: '+1 936 548 6775',
-                  maskHeight: 'tall_broadcast',
-                });
-              }}
-            />
-
-            {/* Diagnostic Telemetry Panel (Collapsible) */}
-            {isDiagnosticOpen && (
-              <div className="my-2">
-                <DiagnosticPanel
-                  stats={{
-                    resolution: '1920x1080 Full HD',
-                    bitrate: 4500,
-                    buffer: 4,
-                    bufferLength: 4,
-                    fps: 60,
-                    audioLevels: [45, 60, 75, 50, 90, 65, 80, 40],
-                    status: 'playing',
-                  }}
-                  currentChannel={currentChannel}
-                />
+            {/* CABECERA ACTIVA CUANDO UN MÓDULO ESTÁ DESPLEGADO */}
+            {activeDrawer !== null && (
+              <div className="w-full bg-[#123550] text-white border-2 border-emerald-400/70 rounded-2xl px-4 py-2.5 shadow-md flex flex-wrap items-center justify-between gap-2 text-left">
+                <div className="min-w-0">
+                  <span className="text-[11px] uppercase tracking-wider font-extrabold text-emerald-300 block">
+                    Panel Desplegable · Monitores PVW y PGM Fijos Arriba
+                  </span>
+                  <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
+                    {activeDrawer === 'schedule' && 'Parrilla 24/7 y Videoteca Descargada'}
+                    {activeDrawer === 'media' && 'Banco de Comerciales y Spots'}
+                    {activeDrawer === 'audio' && 'Consola de Audio, Audífonos y Cámara / Micrófono PC'}
+                    {activeDrawer === 'cg' && 'Generador de Caracteres, Cintillo y Ticker Inferior'}
+                    {activeDrawer === 'shopping' && 'Vitrina Comercial de Planes SegurosFly'}
+                    {activeDrawer === 'ledger' && 'Activos Digitales, Árbol de Merkle y Regalías'}
+                    {activeDrawer === 'diagnostic' && 'Diagnóstico Técnico de Señal, SoA y Óptica GPU'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveDrawer(null)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-xs uppercase tracking-wide transition cursor-pointer shrink-0 shadow-sm"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Volver a Consola (Esc)</span>
+                </button>
               </div>
             )}
 
-            {/* 3. CONSOLA DE NARRACIÓN EN VIVO // CÁMARA Y MICRÓFONO DE PC */}
-            <StudioCamNarrationBar
-              onAttachStreamToCam1={handleAttachStreamToCam1}
-              pvwSourceId={pvwSourceId}
-              pgmSourceId={pgmSourceId}
-              pipSourceId={pipSourceId}
-              layoutMode={layoutMode}
-              onSelectPvw={setPvwSourceId}
-              onSelectPgm={handleSelectPgmAndGoLive}
-              onSelectPip={setPipSourceId}
-              onSetLayoutMode={setLayoutMode}
-              onExecuteCut={handleExecuteCut}
-              isAudioUnmuted={isAudioUnmuted}
-              onToggleAudioUnmute={handleToggleAudioUnmute}
-            />
+            {/* CABINA PRINCIPAL EN VIVO (2 COLUMNAS EN PC DEBAJO DE LOS MONITORES FIJOS) */}
+            <div className={activeDrawer === null ? 'grid grid-cols-1 xl:grid-cols-12 gap-2.5 items-start' : 'hidden'}>
+              <div className="xl:col-span-6">
+              {/* 1. MASTER MULTIVIEWER (MATRIZ DE FUENTES CAM 1, CAM 2, SEÑAL 3, MEDIA 4) */}
+              <Multiviewer
+                pgmSourceId={pgmSourceId}
+                pvwSourceId={pvwSourceId}
+                layoutMode={layoutMode}
+                pipSourceId={pipSourceId}
+                sourcesMap={sourcesMapRef.current}
+                lowerThird={lowerThird}
+                tickerText={fullTickerText}
+                tickerOffset={tickerOffset}
+                showBugLogo={isGraphicsActive}
+                selectedExternalChannel={externalChannel}
+                currentChannelName={currentChannel.name}
+                scheduleItems={scheduleItems}
+                mediaClips={mediaClips}
+                pvwQueuedMeta={pvwQueuedMeta}
+                onChangeExternalChannel={loadExternalStream}
+                onConnectCustomExternalUrl={handleConnectCustomExternalUrl}
+                onCueCustomExternalUrl={(url) =>
+                  handleCuePreviewVideo({
+                    url,
+                    title: 'STREAM / VIDEO EXTERNO EN PREVIA',
+                    category: 'STREAM EN VIVO',
+                    targetBus: 'external',
+                  })
+                }
+                onCuePreviewVideo={handleCuePreviewVideo}
+                onSelectPvw={setPvwSourceId}
+                onSelectPgm={handleSelectPgmAndGoLive}
+                onOpenMobileModal={() => setIsMobileModalOpen(true)}
+                onOpenScheduleLibrary={() => setActiveDrawer('schedule')}
+                onOpenMediaLibrary={() => setActiveDrawer('media')}
+                isPhoneConnected={isPhoneConnected}
+                reporterName={mobileReporterName}
+              />
+              </div>
 
-            {/* 5. MÓDULO ÚNICO: PARRILLA & VIDEOTECA MAESTRA CON GESTIÓN LIBRE DÍA A DÍA */}
-            <UnifiedBroadcastScheduleManager
-              onScheduleUpdated={(items) => {
-                setScheduleItems(items);
-                const extVideo = sourcesMapRef.current.get('external');
-                if (extVideo && !extVideo.getAttribute('src') && !extVideo.srcObject) {
-                  const firstUrl = sanitizeMediaUrl(
-                    items[0]?.mediaUrl || items[0]?.items?.[0]?.mediaUrl,
-                    1
-                  );
-                  if (firstUrl) {
-                    extVideo.src = firstUrl;
+              <div className="xl:col-span-6 flex flex-col gap-2.5">
+              {/* 1.2 T-BAR SWITCHER & TRANSITION CONTROLS */}
+              <TBarSwitcher
+                pgmSourceId={pgmSourceId}
+                pvwSourceId={pvwSourceId}
+                layoutMode={layoutMode}
+                pipSourceId={pipSourceId}
+                isPanicMode={isPanicMode}
+                playoutMode={playoutMode}
+                autoReturnToStudio={autoReturnToStudio}
+                isPhoneConnected={isPhoneConnected}
+                reporterName={mobileReporterName}
+                pvwQueuedMeta={pvwQueuedMeta}
+                onOpenMobileModal={() => setIsMobileModalOpen(true)}
+                onSelectPvw={setPvwSourceId}
+                onSelectPgm={handleSelectPgmAndGoLive}
+                onSelectPip={setPipSourceId}
+                onSetLayoutMode={setLayoutMode}
+                onExecuteCut={handleExecuteCut}
+                onExecuteAuto={handleExecuteCut}
+                onTogglePanicMode={() => setIsPanicMode((prev) => !prev)}
+                onTogglePlayoutMode={() =>
+                  setPlayoutMode((prev) => (prev === 'autopilot' ? 'manual' : 'autopilot'))
+                }
+                onToggleAutoReturn={() => setAutoReturnToStudio((prev) => !prev)}
+                onTriggerCommercialBreak={() => {
+                  const clip = mediaClips[0];
+                  if (clip) handlePlayClipOnAir(clip);
+                }}
+              />
+
+              {/* OPERATIONAL CONTROL BAR */}
+              <MasterControlBar
+                isPhoneConnected={isPhoneConnected}
+                onOpenMobileModal={() => setIsMobileModalOpen(true)}
+                isDiagnosticOpen={activeDrawer === 'diagnostic'}
+                onToggleDiagnostic={() =>
+                  setActiveDrawer((prev) => (prev === 'diagnostic' ? null : 'diagnostic'))
+                }
+                onOpenProgramModal={() => setIsProgramModalOpen(true)}
+                isAudioUnmuted={isAudioUnmuted}
+                onToggleAudioUnmute={handleToggleAudioUnmute}
+                isCameraActive={isCameraActive}
+                onToggleCamera={() => {
+                  const videoCam1 = sourcesMapRef.current.get('cam1');
+                  if (videoCam1 && videoCam1.srcObject instanceof MediaStream) {
+                    const tracks = videoCam1.srcObject.getVideoTracks();
+                    tracks.forEach((t) => (t.enabled = !t.enabled));
+                    setIsCameraActive(tracks.some((t) => t.enabled));
+                  }
+                }}
+                isMicActive={isMicActive}
+                onToggleMic={() => {
+                  const videoCam1 = sourcesMapRef.current.get('cam1');
+                  if (videoCam1 && videoCam1.srcObject instanceof MediaStream) {
+                    const tracks = videoCam1.srcObject.getAudioTracks();
+                    tracks.forEach((t) => (t.enabled = !t.enabled));
+                    setIsMicActive(tracks.some((t) => t.enabled));
+                  }
+                }}
+                onRefreshSignals={handleRefreshAllSignals}
+                onSwitchToReporter={() => setIsReporterMode(true)}
+                isGraphicsActive={isGraphicsActive}
+                onToggleGraphics={() => setIsGraphicsActive(!isGraphicsActive)}
+              />
+              </div>
+            </div>
+
+            {/* CAJONES REPLEGABLES (MONTADOS CON HIDDEN PARA MANTENER INDEXEDDB Y HARDWARE ACTIVOS) */}
+            <div className={activeDrawer === 'shopping' ? 'block' : 'hidden'}>
+              <LiveRealityShoppingBar
+                lowerThird={lowerThird}
+                onPutProductOnAir={(title, subtitle, location, extra) => {
+                  setLowerThird({
+                    enabled: true,
+                    title,
+                    subtitle,
+                    location,
+                    theme: 'gold',
+                    maskHeight: 'tall_broadcast',
+                    imageUrl: extra?.imageUrl,
+                    priceTag: extra?.priceTag ?? 'DESDE USD $0.99/DIA',
+                    whatsapp: extra?.whatsapp ?? '+1 936 548 6775',
+                    catalogUrl: extra?.catalogUrl,
+                    productBadge: extra?.productBadge,
+                  });
+                }}
+                onSetSoldOutOnAir={(productName) => {
+                  setLowerThird({
+                    enabled: true,
+                    title: `ÚLTIMOS CUPOS DISPONIBLES — ${productName}`,
+                    subtitle: 'COTIZA POR WHATSAPP +1 936 548 6775 • COBERTURA +190 PAÍSES',
+                    location: 'COBERTURA +190 PAÍSES • segurosfly.com',
+                    theme: 'gold',
+                    priceTag: 'DESDE USD $0.99/DIA',
+                    whatsapp: '+1 936 548 6775',
+                    maskHeight: 'tall_broadcast',
+                    productBadge: 'DESTACADO',
+                  });
+                }}
+                onSendCustomLiveMessage={(msg) => {
+                  setLowerThird({
+                    enabled: true,
+                    title: msg,
+                    subtitle: 'ASISTENCIA AL VIAJERO EN VIVO • WHATSAPP +1 936 548 6775',
+                    location: 'COBERTURA +190 PAÍSES • segurosfly.com',
+                    theme: 'SEGUROSFLY',
+                    priceTag: 'DESDE USD $0.99/DIA',
+                    whatsapp: '+1 936 548 6775',
+                    maskHeight: 'tall_broadcast',
+                  });
+                }}
+              />
+            </div>
+
+            <div className={activeDrawer === 'ledger' ? 'block' : 'hidden'}>
+              <AssetLedgerPanel
+                scheduleItems={scheduleItems}
+                mediaClips={mediaClips}
+                lowerThird={lowerThird}
+                tickerItems={tickerItems}
+                cauchyGpuEnabled={cauchyGpuEnabled}
+                receiptsVersion={receiptsVersion}
+              />
+            </div>
+
+            <div className={activeDrawer === 'diagnostic' ? 'block' : 'hidden'}>
+              <DiagnosticPanel
+                stats={{
+                  resolution: '1920x1080 Full HD',
+                  bitrate: 4500,
+                  buffer: 4,
+                  bufferLength: 4,
+                  fps: 60,
+                  audioLevels: [45, 60, 75, 50, 90, 65, 80, 40],
+                  status: 'playing',
+                }}
+                currentChannel={currentChannel}
+                cauchyGpuEnabled={cauchyGpuEnabled}
+              />
+            </div>
+
+            <div className={activeDrawer === 'audio' ? 'flex flex-col gap-4' : 'hidden'}>
+              <AudioConsole
+                channels={audioChannels}
+                audioMonitorSource={audioMonitorSource}
+                onChangeMonitorSource={setAudioMonitorSource}
+                onVolumeChange={handleVolumeChange}
+                onToggleMute={handleToggleMute}
+                onToggleSolo={handleToggleSolo}
+              />
+              <StudioCamNarrationBar
+                onAttachStreamToCam1={handleAttachStreamToCam1}
+                pvwSourceId={pvwSourceId}
+                pgmSourceId={pgmSourceId}
+                pipSourceId={pipSourceId}
+                layoutMode={layoutMode}
+                onSelectPvw={setPvwSourceId}
+                onSelectPgm={handleSelectPgmAndGoLive}
+                onSelectPip={setPipSourceId}
+                onSetLayoutMode={setLayoutMode}
+                onExecuteCut={handleExecuteCut}
+                isAudioUnmuted={isAudioUnmuted}
+                onToggleAudioUnmute={handleToggleAudioUnmute}
+              />
+            </div>
+
+            <div className={activeDrawer === 'schedule' ? 'block' : 'hidden'}>
+              <UnifiedBroadcastScheduleManager
+                onScheduleUpdated={(items) => {
+                  setScheduleItems(items);
+                  const extVideo = sourcesMapRef.current.get('external');
+                  if (extVideo && !extVideo.getAttribute('src') && !extVideo.srcObject) {
+                    const firstUrl = sanitizeMediaUrl(
+                      items[0]?.mediaUrl || items[0]?.items?.[0]?.mediaUrl,
+                      1
+                    );
+                    if (firstUrl) {
+                      extVideo.src = firstUrl;
+                      extVideo.loop = playoutMode !== 'autopilot';
+                      extVideo.load();
+                      playVideoSafely(extVideo, false);
+                      setMediaSyncVersion((v) => v + 1);
+                    }
+                  }
+                }}
+                onPlayDirectVideo={(url, title, sponsor, category, itemId) => {
+                  const extVideo = sourcesMapRef.current.get('external');
+                  const mediaVideo = sourcesMapRef.current.get('media');
+                  if (mediaVideo) mediaVideo.muted = true;
+
+                  setActiveClipId(null);
+                  setCurrentlyPlayingItemId(itemId || null);
+                  setCurrentlyPlayingClipId(null);
+
+                  try {
+                    localStorage.setItem('SEGUROSFLY_tv_active_prog_url', url);
+                  } catch (_) {}
+
+                  if (extVideo) {
+                    extVideo.src = url;
                     extVideo.loop = playoutMode !== 'autopilot';
                     extVideo.load();
-                    playVideoSafely(extVideo, false);
-                    setMediaSyncVersion((v) => v + 1);
+                    try {
+                      extVideo.currentTime = 0;
+                    } catch (_) {}
+                    playVideoSafely(extVideo, true);
                   }
+                  setMediaSyncVersion((v) => v + 1);
+                  setPgmSourceId('external');
+                  setLayoutMode('full');
+                  setAudioChannels((prev) =>
+                    prev.map((c) => (c.id === 'external' ? { ...c, muted: false, volume: 0.9 } : { ...c, muted: true }))
+                  );
+                  setLowerThird({
+                    enabled: true,
+                    title: title,
+                    subtitle: sponsor ? `AUSPICIA: ${sponsor}` : (category ? `CATEGORÍA: ${category}` : 'SEGUROSFLY TV • EN VIVO'),
+                    location: 'COBERTURA +190 PAÍSES • segurosfly.com',
+                    theme: 'SEGUROSFLY',
+                    priceTag: 'DESDE USD $0.99/DIA',
+                    whatsapp: '+1 936 548 6775',
+                    maskHeight: 'tall_broadcast',
+                  });
+                }}
+                onCuePreviewVideo={(url, title, sponsor, category, itemId) =>
+                  handleCuePreviewVideo({
+                    url,
+                    title,
+                    sponsor,
+                    category,
+                    itemId,
+                    targetBus: 'external',
+                  })
                 }
-              }}
-              onPlayDirectVideo={(url, title, sponsor, category, itemId) => {
-                const extVideo = sourcesMapRef.current.get('external');
-                const mediaVideo = sourcesMapRef.current.get('media');
-                if (mediaVideo) mediaVideo.muted = true;
-
-                setActiveClipId(null);
-                setCurrentlyPlayingItemId(itemId || null);
-                setCurrentlyPlayingClipId(null);
-
-                try {
-                  localStorage.setItem('SEGUROSFLY_tv_active_prog_url', url);
-                } catch (_) {}
-
-                if (extVideo) {
-                  extVideo.src = url;
-                  extVideo.loop = playoutMode !== 'autopilot';
-                  extVideo.load();
-                  try {
-                    extVideo.currentTime = 0;
-                  } catch (_) {}
-                  playVideoSafely(extVideo, true);
+                currentlyPlayingVideoId={currentlyPlayingItemId}
+                cuedPreviewVideoId={pvwSourceId === 'pvw_deck' ? pvwQueuedMeta?.itemId || null : null}
+                playoutMode={playoutMode}
+                onTogglePlayoutMode={() =>
+                  setPlayoutMode((prev) => (prev === 'autopilot' ? 'manual' : 'autopilot'))
                 }
-                setMediaSyncVersion((v) => v + 1);
-                setPgmSourceId('external');
-                setLayoutMode('full');
-                setAudioChannels((prev) =>
-                  prev.map((c) => (c.id === 'external' ? { ...c, muted: false, volume: 0.9 } : { ...c, muted: true }))
-                );
-                setLowerThird({
-                  enabled: true,
-                  title: title,
-                  subtitle: sponsor ? `AUSPICIA: ${sponsor}` : (category ? `CATEGORÍA: ${category}` : 'SEGUROSFLY TV • EN VIVO'),
-                  location: 'COBERTURA +190 PAÍSES • segurosfly.com',
-                  theme: 'SEGUROSFLY',
-                  priceTag: 'DESDE USD $0.99/DIA',
-                  whatsapp: '+1 936 548 6775',
-                  maskHeight: 'tall_broadcast',
-                });
-              }}
-              onCuePreviewVideo={(url, title, sponsor, category, itemId) =>
-                handleCuePreviewVideo({
-                  url,
-                  title,
-                  sponsor,
-                  category,
-                  itemId,
-                  targetBus: 'external',
-                })
-              }
-              currentlyPlayingVideoId={currentlyPlayingItemId}
-              cuedPreviewVideoId={pvwSourceId === 'pvw_deck' ? pvwQueuedMeta?.itemId || null : null}
-              playoutMode={playoutMode}
-              onTogglePlayoutMode={() =>
-                setPlayoutMode((prev) => (prev === 'autopilot' ? 'manual' : 'autopilot'))
-              }
-            />
+              />
+            </div>
 
-            {/* 6. PRECISION AUDIO CONSOLE */}
-            <AudioConsole
-              channels={audioChannels}
-              audioMonitorSource={audioMonitorSource}
-              onChangeMonitorSource={setAudioMonitorSource}
-              onVolumeChange={handleVolumeChange}
-              onToggleMute={handleToggleMute}
-              onToggleSolo={handleToggleSolo}
-            />
+            <div className={activeDrawer === 'cg' ? 'block' : 'hidden'}>
+              <CharacterGenerator
+                lowerThird={lowerThird}
+                tickerItems={tickerItems}
+                onUpdateLowerThird={setLowerThird}
+                onAddTickerItem={(item) => setTickerItems([...tickerItems, item])}
+                onToggleTickerItem={(id) =>
+                  setTickerItems(
+                    tickerItems.map((t) => (t.id === id ? { ...t, active: !t.active } : t))
+                  )
+                }
+                onRemoveTickerItem={(id) =>
+                  setTickerItems(tickerItems.filter((t) => t.id !== id))
+                }
+                onSetAllTickerItems={setTickerItems}
+              />
+            </div>
 
-            {/* 7. CHARACTER GENERATOR & TICKER EDITOR */}
-            <CharacterGenerator
-              lowerThird={lowerThird}
-              tickerItems={tickerItems}
-              onUpdateLowerThird={setLowerThird}
-              onAddTickerItem={(item) => setTickerItems([...tickerItems, item])}
-              onToggleTickerItem={(id) =>
-                setTickerItems(
-                  tickerItems.map((t) => (t.id === id ? { ...t, active: !t.active } : t))
-                )
-              }
-              onRemoveTickerItem={(id) =>
-                setTickerItems(tickerItems.filter((t) => t.id !== id))
-              }
-              onSetAllTickerItems={setTickerItems}
-            />
-
-            {/* 8. MEDIA POOL & COMMERCIAL SPOTS MANAGER */}
-            <MediaPoolManager
-              clips={mediaClips}
-              activeClipId={activeClipId ?? undefined}
-              cuedClipId={pvwSourceId === 'pvw_deck' ? pvwQueuedMeta?.clipId : undefined}
-              autoReturnToStudio={autoReturnToStudio}
-              onToggleAutoReturn={() => setAutoReturnToStudio(!autoReturnToStudio)}
-              onAddClip={(clip) => setMediaClips([...mediaClips, clip])}
-              onRemoveClip={(id) => setMediaClips(mediaClips.filter((c) => c.id !== id))}
-              onPlayClipOnAir={handlePlayClipOnAir}
-              onCueClipPreview={(clip) =>
-                handleCuePreviewVideo({
-                  url: clip.url,
-                  title: clip.title,
-                  sponsor: clip.sponsor,
-                  category: clip.category,
-                  clipId: clip.id,
-                  targetBus: 'media',
-                })
-              }
-            />
-          </div>
-
-          {/* ========================================================================= */}
-          {/* MONITORES PGM/PVW: ARRIBA EN MÓVIL/TABLET (ORDER 1), STICKY DERECHA EN PC */}
-          {/* ========================================================================= */}
-          <div className="lg:col-span-6 order-1 lg:order-2 lg:sticky lg:top-2 self-start flex flex-col gap-3 z-30">
-            <FloatingMcrDock
-              pgmSourceId={pgmSourceId}
-              pvwSourceId={pvwSourceId}
-              layoutMode={layoutMode}
-              pipSourceId={pipSourceId}
-              sourcesMap={sourcesMapRef.current}
-              lowerThird={lowerThird}
-              tickerText={fullTickerText}
-              tickerOffset={tickerOffset}
-              showBugLogo={isGraphicsActive}
-              isPanicMode={isPanicMode}
-              pvwQueuedMeta={pvwQueuedMeta}
-              scheduleItems={scheduleItems}
-              mediaClips={mediaClips}
-              onCuePreviewVideo={handleCuePreviewVideo}
-              audioMonitorSource={audioMonitorSource}
-              onSelectAudioMonitorSource={setAudioMonitorSource}
-              isAudioUnmuted={isAudioUnmuted}
-              onToggleAudioUnmute={handleToggleAudioUnmute}
-              onExecuteCut={handleExecuteCut}
-              onOpenViewerModal={() => setIsViewerModalOpen(true)}
-              viewerCount={viewerCount}
-              roomId={roomId}
-              onPgmCanvasMount={(el) => {
-                pgmCanvasElRef.current = el;
-              }}
-            />
-          </div>
-
+            <div className={activeDrawer === 'media' ? 'block' : 'hidden'}>
+              <MediaPoolManager
+                clips={mediaClips}
+                activeClipId={activeClipId ?? undefined}
+                cuedClipId={pvwSourceId === 'pvw_deck' ? pvwQueuedMeta?.clipId : undefined}
+                autoReturnToStudio={autoReturnToStudio}
+                onToggleAutoReturn={() => setAutoReturnToStudio(!autoReturnToStudio)}
+                onAddClip={(clip) => setMediaClips([...mediaClips, clip])}
+                onRemoveClip={(id) => setMediaClips(mediaClips.filter((c) => c.id !== id))}
+                onPlayClipOnAir={handlePlayClipOnAir}
+                onCueClipPreview={(clip) =>
+                  handleCuePreviewVideo({
+                    url: clip.url,
+                    title: clip.title,
+                    sponsor: clip.sponsor,
+                    category: clip.category,
+                    clipId: clip.id,
+                    targetBus: 'media',
+                  })
+                }
+              />
+            </div>
         </div>
-
-        {/* STATIC BROADCAST METADATA FOOTER */}
-        <footer className="mt-8 mb-4 p-4 rounded-2xl bg-[#123550] border border-[#254e73] text-white text-[13px] sm:text-sm shadow-lg flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-left">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#F8B133] animate-pulse shrink-0"></span>
-            <span className="font-semibold">
-              <strong className="text-[#F8B133] font-extrabold">SEGUROSFLY TV</strong> — Asistencia al Viajero +190 Países
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-x-3 gap-y-2">
-            <span className="text-white/90 font-medium">
-              Respaldo <strong className="text-white font-bold">Koris General Insurance &amp; Lloyd&apos;s of London</strong>
-            </span>
-            <span className="text-white/40 hidden sm:inline">|</span>
-            <span className="text-[#F8B133] font-extrabold">1080p 60FPS</span>
-            <a
-              href="https://wa.me/19365486775"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-[13px] transition shadow-sm"
-            >
-              WhatsApp +1 936 548 6775
-            </a>
-          </div>
-        </footer>
       </main>
 
       {/* Street Reporter Phone Link Modal */}
@@ -2276,11 +2636,12 @@ export default function App() {
         onToggleAudioUnmute={handleToggleAudioUnmute}
         onOpenViewerModal={() => setIsViewerModalOpen(true)}
         roomId={roomId}
+        cauchyGpuEnabled={cauchyGpuEnabled}
       />
 
       {/* Persistent Server Logs Modal */}
       {isLogsModalOpen && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 cauchy-glass-modal z-50 flex items-center justify-center p-4">
           <div className="bg-[#123550] border-2 border-[#F8B133] rounded-2xl max-w-3xl w-full p-5 shadow-2xl text-white flex flex-col max-h-[85vh]">
             <div className="flex items-center justify-between gap-3 mb-3">
               <div>

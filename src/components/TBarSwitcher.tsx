@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sliders, Zap, Film, Layers, Play, Split, Maximize2, AlertTriangle, Clock, Radio, RotateCcw, Smartphone } from 'lucide-react';
+import { Sliders, Zap, Film, Layers, Play, Split, Maximize2, AlertTriangle, Clock, Radio, RotateCcw } from 'lucide-react';
 import { SourceId, LayoutMode, PlayoutMode, QueuedPreviewItem } from '../types';
 
 interface TBarSwitcherProps {
@@ -35,7 +35,6 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
   commercialCountdown = 0,
   playoutMode = 'manual',
   autoReturnToStudio = true,
-  isPhoneConnected = false,
   pvwQueuedMeta = null,
   onSelectPvw,
   onSelectPgm,
@@ -46,7 +45,6 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
   onTogglePanicMode,
   onTogglePlayoutMode,
   onToggleAutoReturn,
-  onOpenMobileModal,
 }) => {
   const [tbarPos, setTbarPos] = useState(0);
 
@@ -62,170 +60,106 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
   const sourcesList: { id: SourceId; label: string; short: string; keyNum: string }[] = [
     { id: 'cam1', label: 'CAM 1 ESTUDIO', short: 'CAM 1', keyNum: '1' },
     { id: 'cam2', label: 'CAM 2 MÓVIL', short: 'CAM 2', keyNum: '2' },
-    { id: 'external', label: 'PROGRAMACIÓN 24/7', short: 'PROG', keyNum: '3' },
-    { id: 'media', label: 'COMERCIALES / ADS', short: 'ADS', keyNum: '4' },
+    { id: 'external', label: 'PROGRAMACIÓN', short: 'PROG', keyNum: '3' },
+    { id: 'media', label: 'COMERCIALES', short: 'ADS', keyNum: '4' },
   ];
 
   return (
-    <div className="w-full bg-[#123550] text-white border-2 border-[#F8B133]/70 rounded-2xl p-5 sm:p-6 my-3 shadow-xl select-none">
-      <div className="flex flex-wrap items-center justify-between pb-4 mb-5 border-b border-[#254e70] gap-3">
-        <div className="inline-flex items-center gap-2.5">
-          <Sliders className="w-5 h-5 text-[#F8B133]" />
-          <h2 className="text-white font-extrabold text-base sm:text-lg uppercase tracking-wide inline-flex items-center gap-2">
-            <span>BANCOS DE MEZCLA Y PALANCA T-BAR (MCR)</span>
-            <span className="text-[13px] text-[#F8B133] font-bold hidden sm:inline">[1-4 • ESPACIO]</span>
+    <div className="w-full cauchy-glass text-white border-2 border-[#F8B133]/70 rounded-2xl p-3 sm:p-3.5 select-none">
+      <div className="flex flex-wrap items-center justify-between pb-2.5 mb-3 border-b border-[#254e70] gap-2">
+        <div className="inline-flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-[#F8B133]" />
+          <h2 className="text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center gap-1.5">
+            <span>Mezclador T-Bar (MCR)</span>
+            <span className="text-xs text-[#F8B133] font-bold hidden sm:inline">[1-4 · Espacio]</span>
           </h2>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {isPhoneConnected ? (
-            <div className="inline-flex flex-wrap items-center gap-2 bg-[#0b2236] p-1.5 rounded-xl border border-emerald-400/60">
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectPgm('cam2');
-                  onSetLayoutMode('full');
-                }}
-                className={`px-3.5 py-2 rounded-xl text-[13px] font-extrabold transition-all inline-flex items-center gap-2 cursor-pointer ${
-                  pgmSourceId === 'cam2'
-                    ? 'bg-red-600 text-white'
-                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                }`}
-                title="Conmutar instantáneamente la señal del celular al aire"
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>{pgmSourceId === 'cam2' ? 'MÓVIL AL AIRE' : 'DAR PASE AL MÓVIL'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectPgm('cam1');
-                  onSetLayoutMode('full');
-                }}
-                className={`px-3.5 py-2 rounded-xl text-[13px] font-extrabold transition-all inline-flex items-center gap-1.5 cursor-pointer ${
-                  pgmSourceId === 'cam1'
-                    ? 'bg-[#F8B133] text-[#123550]'
-                    : 'bg-[#123550] hover:bg-[#1a496e] text-white border border-[#35648c]'
-                }`}
-              >
-                <span>VOLVER A ESTUDIO</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectPgm('media');
-                  onSetLayoutMode('full');
-                }}
-                className={`px-3.5 py-2 rounded-xl text-[13px] font-extrabold transition-all inline-flex items-center gap-1.5 cursor-pointer ${
-                  pgmSourceId === 'media'
-                    ? 'bg-[#F8B133] text-[#123550]'
-                    : 'bg-[#123550] hover:bg-[#1a496e] text-white border border-[#35648c]'
-                }`}
-              >
-                <span>A SPOTS</span>
-              </button>
-            </div>
-          ) : (
-            onOpenMobileModal && (
-              <button
-                type="button"
-                onClick={onOpenMobileModal}
-                className="bg-[#0b2236] hover:bg-[#1a496e] border border-[#F8B133] text-[#F8B133] px-4 py-2 rounded-xl text-[13px] font-extrabold inline-flex items-center gap-2 transition-all cursor-pointer"
-                title="Vincular teléfono mediante código QR"
-              >
-                <Smartphone className="w-4 h-4" />
-                <span>VINCULAR MÓVIL (QR)</span>
-              </button>
-            )
-          )}
-
+        <div className="flex items-center gap-1.5 flex-wrap">
           {onTogglePlayoutMode && (
             <button
               type="button"
               onClick={onTogglePlayoutMode}
-              className={`px-4 py-2 rounded-xl text-[13px] font-extrabold border transition-all inline-flex items-center gap-2 cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
                 playoutMode === 'autopilot'
                   ? 'bg-emerald-600 text-white border-emerald-400'
                   : 'bg-[#0b2236] text-white border-[#35648c] hover:bg-[#1a496e]'
               }`}
             >
-              <Radio className="w-4 h-4 text-[#F8B133]" />
-              <span>{playoutMode === 'autopilot' ? 'PILOTO AUTOMÁTICO (ON)' : 'CONTROL MANUAL'}</span>
+              <Radio className="w-3.5 h-3.5 text-[#F8B133]" />
+              <span>{playoutMode === 'autopilot' ? 'Piloto Auto ON' : 'Manual'}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onTriggerCommercialBreak}
-            className="bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-[13px] px-4 py-2 rounded-xl shadow-md inline-flex items-center gap-2 transition-all cursor-pointer"
+            className="bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-xs px-2.5 py-1.5 rounded-lg shadow-sm inline-flex items-center gap-1.5 transition-all cursor-pointer"
             title="Lanzar tanda publicitaria con tecla [C]"
           >
-            <Film className="w-4 h-4" />
-            <span>PAUSA COMERCIAL [C]</span>
+            <Film className="w-3.5 h-3.5" />
+            <span>Comercial [C]</span>
           </button>
 
           {onTogglePanicMode && (
             <button
               type="button"
               onClick={onTogglePanicMode}
-              className={`px-4 py-2 rounded-xl text-[13px] font-extrabold border inline-flex items-center gap-2 transition-all cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold border inline-flex items-center gap-1.5 transition-all cursor-pointer ${
                 isPanicMode
                   ? 'bg-red-600 text-white border-red-300'
                   : 'bg-[#0b2236] text-white border-red-400/70 hover:bg-red-700'
               }`}
               title="Placa institucional de espera con tecla [P]"
             >
-              <AlertTriangle className="w-4 h-4 text-[#F8B133]" />
-              <span>{isPanicMode ? 'PLACA EN AIRE' : 'PLACA ESPERA [P]'}</span>
+              <AlertTriangle className="w-3.5 h-3.5 text-[#F8B133]" />
+              <span>{isPanicMode ? 'Placa ON' : 'Espera [P]'}</span>
             </button>
           )}
         </div>
       </div>
 
       {commercialCountdown > 0 && (
-        <div className="mb-4 bg-[#0b2236] border border-[#F8B133] p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-sm text-white">
+        <div className="mb-3 bg-[#0b2236] border border-[#F8B133] p-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-white">
           <div className="inline-flex items-center gap-2">
             <Clock className="w-4 h-4 text-[#F8B133]" />
             <span>
-              PAUSA COMERCIAL EN CURSO:{' '}
-              <strong className="text-[#F8B133] text-base">
-                00:{commercialCountdown < 10 ? '0' + commercialCountdown : commercialCountdown} seg
-              </strong>{' '}
-              restantes
+              PAUSA COMERCIAL:{' '}
+              <strong className="text-[#F8B133]">
+                00:{commercialCountdown < 10 ? '0' + commercialCountdown : commercialCountdown}s
+              </strong>
             </span>
           </div>
           {onToggleAutoReturn && (
             <button
               type="button"
               onClick={onToggleAutoReturn}
-              className={`text-[13px] font-extrabold px-3 py-1.5 rounded-xl border inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`text-xs font-extrabold px-2.5 py-1 rounded-lg border inline-flex items-center gap-1 cursor-pointer ${
                 autoReturnToStudio
                   ? 'bg-emerald-600 text-white border-emerald-400'
                   : 'bg-[#123550] text-white border-[#35648c]'
               }`}
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>{autoReturnToStudio ? 'AUTO-RETORNO: ACTIVO' : 'AUTO-RETORNO: INACTIVO'}</span>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{autoReturnToStudio ? 'Auto-Retorno ON' : 'Auto-Retorno OFF'}</span>
             </button>
           )}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-stretch">
         {/* BUS SELECTORS */}
-        <div className="lg:col-span-2 flex flex-col gap-4">
+        <div className="lg:col-span-2 flex flex-col gap-2.5">
           {/* PGM BUS */}
-          <div className="bg-[#0b2236] p-4 rounded-2xl border border-[#F8B133]/70 shadow-inner">
-            <div className="text-[#F8B133] font-extrabold text-sm uppercase mb-3 flex items-center justify-between">
-              <div className="inline-flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" />
-                <span>BANCO PGM (PROGRAMA AL AIRE)</span>
+          <div className="bg-[#0b2236] p-2.5 rounded-xl border border-[#F8B133]/70 shadow-inner">
+            <div className="text-[#F8B133] font-extrabold text-xs uppercase mb-2 flex items-center justify-between">
+              <div className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />
+                <span>BANCO PGM (AL AIRE)</span>
               </div>
-              <span className="text-[13px] text-slate-200 font-bold">ATAJOS: [1] [2] [3] [4]</span>
+              <span className="text-[11px] text-slate-300 font-bold">[1–4]</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {sourcesList.map((src) => {
                 const isActive = pgmSourceId === src.id;
                 return (
@@ -233,23 +167,23 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
                     type="button"
                     key={`pgm-${src.id}`}
                     onClick={() => onSelectPgm(src.id)}
-                    className={`py-3 px-3 text-[13px] font-extrabold rounded-xl transition-all border flex flex-col items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 text-xs font-extrabold rounded-lg transition-all border flex flex-col items-center justify-center gap-1 cursor-pointer ${
                       isActive
-                        ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A] shadow-lg'
+                        ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A] shadow-md'
                         : 'bg-[#123550] text-white border-[#295478] hover:border-[#F8B133]'
                     }`}
                   >
-                    <div className="flex items-center justify-between w-full text-[13px]">
+                    <div className="flex items-center justify-between w-full text-[11px]">
                       <span>{src.short}</span>
                       <span
-                        className={`px-1.5 py-0.5 rounded-lg text-[13px] ${
+                        className={`px-1 rounded text-[11px] ${
                           isActive ? 'bg-[#123550] text-white' : 'bg-[#0b2236] text-[#F8B133]'
                         }`}
                       >
-                        [{src.keyNum}]
+                        {src.keyNum}
                       </span>
                     </div>
-                    <span className="truncate w-full text-center">{src.label}</span>
+                    <span className="truncate w-full text-center text-[11px]">{src.label}</span>
                   </button>
                 );
               })}
@@ -257,23 +191,23 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
           </div>
 
           {/* PVW BUS */}
-          <div className="bg-[#0b2236] p-4 rounded-2xl border border-emerald-400/60 shadow-inner">
-            <div className="text-emerald-300 font-extrabold text-sm uppercase mb-3 flex items-center justify-between">
-              <div className="inline-flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                <span>BANCO PVW (PREVISIÓN / PREVIEW)</span>
+          <div className="bg-[#0b2236] p-2.5 rounded-xl border border-emerald-400/60 shadow-inner">
+            <div className="text-emerald-300 font-extrabold text-xs uppercase mb-2 flex items-center justify-between">
+              <div className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span>BANCO PVW (PREVIA)</span>
               </div>
-              <span className="text-[13px] text-slate-200 font-bold">ATAJOS: [Shift + 1-4]</span>
+              <span className="text-[11px] text-slate-300 font-bold">[Shift + 1–4]</span>
             </div>
             {pvwSourceId === 'pvw_deck' && pvwQueuedMeta && (
-              <div className="mb-3 px-3 py-2 rounded-xl bg-emerald-950/70 border border-emerald-400/70 flex items-center justify-between gap-2 text-left text-[13px]">
+              <div className="mb-2 px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-400/70 flex items-center justify-between gap-2 text-left text-xs">
                 <span className="text-emerald-300 font-extrabold truncate">
-                  PREPARADO EN PREVIA: {pvwQueuedMeta.title}
+                  En Previa: {pvwQueuedMeta.title}
                 </span>
-                <span className="text-white font-bold shrink-0">Pulsa [ESPACIO] o CORTE</span>
+                <span className="text-white font-bold shrink-0">[Espacio]</span>
               </div>
             )}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {sourcesList.map((src) => {
                 const isActive = pvwSourceId === src.id;
                 return (
@@ -281,23 +215,19 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
                     type="button"
                     key={`pvw-${src.id}`}
                     onClick={() => onSelectPvw(src.id)}
-                    className={`py-3 px-3 text-[13px] font-extrabold rounded-xl transition-all border flex flex-col items-center justify-center gap-1.5 cursor-pointer ${
+                    className={`py-2 px-2 text-xs font-extrabold rounded-lg transition-all border flex flex-col items-center justify-center gap-1 cursor-pointer ${
                       isActive
-                        ? 'bg-emerald-500 text-[#0b2236] border-emerald-300 shadow-lg'
+                        ? 'bg-emerald-500 text-[#0b2236] border-emerald-300 shadow-md'
                         : 'bg-[#123550] text-white border-[#295478] hover:border-emerald-400'
                     }`}
                   >
-                    <div className="flex items-center justify-between w-full text-[13px]">
+                    <div className="flex items-center justify-between w-full text-[11px]">
                       <span>{src.short}</span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded-lg text-[13px] ${
-                          isActive ? 'bg-[#0b2236] text-emerald-300' : 'bg-[#0b2236] text-emerald-300'
-                        }`}
-                      >
-                        [⇧{src.keyNum}]
+                      <span className="px-1 rounded text-[11px] bg-[#0b2236] text-emerald-300">
+                        ⇧{src.keyNum}
                       </span>
                     </div>
-                    <span className="truncate w-full text-center">{src.label}</span>
+                    <span className="truncate w-full text-center text-[11px]">{src.label}</span>
                   </button>
                 );
               })}
@@ -305,65 +235,65 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
           </div>
 
           {/* LAYOUT MODES */}
-          <div className="bg-[#0b2236] p-4 rounded-2xl border border-[#254e70] flex flex-wrap items-center justify-between gap-3">
-            <span className="text-white text-sm font-extrabold uppercase inline-flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#F8B133]" />
-              <span>COMPOSICIÓN DE VIDEO (LAYOUT):</span>
+          <div className="bg-[#0b2236] p-2.5 rounded-xl border border-[#254e70] flex flex-wrap items-center justify-between gap-2">
+            <span className="text-white text-xs font-extrabold uppercase inline-flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-[#F8B133]" />
+              <span>Layout:</span>
             </span>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => onSetLayoutMode('full')}
-                className={`px-4 py-2 rounded-xl text-[13px] font-extrabold transition-all border inline-flex items-center gap-2 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-all border inline-flex items-center gap-1.5 cursor-pointer ${
                   layoutMode === 'full'
                     ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A]'
                     : 'bg-[#123550] text-white border-[#295478] hover:border-[#F8B133]'
                 }`}
               >
-                <Maximize2 className="w-4 h-4" />
-                <span>PANTALLA COMPLETA</span>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Completa</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onSetLayoutMode('split')}
-                className={`px-4 py-2 rounded-xl text-[13px] font-extrabold transition-all border inline-flex items-center gap-2 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-all border inline-flex items-center gap-1.5 cursor-pointer ${
                   layoutMode === 'split'
                     ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A]'
                     : 'bg-[#123550] text-white border-[#295478] hover:border-[#F8B133]'
                 }`}
               >
-                <Split className="w-4 h-4" />
-                <span>DIVIDIDA (50/50)</span>
+                <Split className="w-3.5 h-3.5" />
+                <span>Dividida</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onSetLayoutMode('pip')}
-                className={`px-4 py-2 rounded-xl text-[13px] font-extrabold transition-all border inline-flex items-center gap-2 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold transition-all border inline-flex items-center gap-1.5 cursor-pointer ${
                   layoutMode === 'pip'
                     ? 'bg-[#F8B133] text-[#123550] border-[#FFE08A]'
                     : 'bg-[#123550] text-white border-[#295478] hover:border-[#F8B133]'
                 }`}
               >
-                <Layers className="w-4 h-4" />
-                <span>PIP (RECUADRO)</span>
+                <Layers className="w-3.5 h-3.5" />
+                <span>PIP</span>
               </button>
             </div>
           </div>
         </div>
 
         {/* T-BAR LEVER */}
-        <div className="bg-[#0b2236] p-5 rounded-2xl border border-[#254e70] flex flex-col items-center justify-between h-full shadow-inner">
-          <span className="text-[#F8B133] font-extrabold text-sm uppercase tracking-wide mb-2 text-center">
-            PALANCA T-BAR // TRANSICIÓN
+        <div className="bg-[#0b2236] p-3 rounded-xl border border-[#254e70] flex flex-col items-center justify-between h-full shadow-inner">
+          <span className="text-[#F8B133] font-extrabold text-xs uppercase tracking-wide text-center">
+            Palanca T-Bar
           </span>
 
-          <div className="flex items-center gap-5 my-3 h-40">
-            <div className="flex flex-col justify-between h-full text-[13px] font-extrabold">
+          <div className="flex items-center gap-3 my-2 h-24">
+            <div className="flex flex-col justify-between h-full text-[11px] font-extrabold">
               <span className="text-[#F8B133]">PGM</span>
-              <span className="text-slate-200">50%</span>
+              <span className="text-slate-300">50%</span>
               <span className="text-emerald-300">PVW</span>
             </div>
 
@@ -374,37 +304,35 @@ export const TBarSwitcher: React.FC<TBarSwitcherProps> = ({
                 max="100"
                 value={tbarPos}
                 onChange={handleTBarChange}
-                className="h-36 w-7 accent-[#F8B133] cursor-pointer [writing-mode:vertical-lr] [direction:rtl]"
+                className="h-24 w-6 accent-[#F8B133] cursor-pointer [writing-mode:vertical-lr] [direction:rtl]"
                 aria-label="Palanca T-Bar"
               />
             </div>
 
-            <div className="flex flex-col gap-2">
-              <span className="text-sm text-[#F8B133] font-mono font-extrabold bg-[#123550] px-3 py-1.5 rounded-xl border border-[#F8B133]/50">
-                {tbarPos}%
-              </span>
-            </div>
+            <span className="text-xs text-[#F8B133] font-mono font-extrabold bg-[#123550] px-2 py-1 rounded-lg border border-[#F8B133]/50">
+              {tbarPos}%
+            </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 w-full mt-2">
+          <div className="grid grid-cols-2 gap-1.5 w-full">
             <button
               type="button"
               onClick={onExecuteCut}
-              className="py-2.5 px-3 bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-[13px] rounded-xl shadow-md transition-all uppercase inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="py-2 px-2 bg-[#F8B133] hover:bg-[#e5a12e] text-[#123550] font-extrabold text-xs rounded-lg shadow-sm transition-all uppercase inline-flex items-center justify-center gap-1 cursor-pointer"
               title="Atajo de teclado: [BARRA ESPACIADORA]"
             >
-              <Zap className="w-4 h-4" />
-              <span>CORTE [SPACE]</span>
+              <Zap className="w-3.5 h-3.5" />
+              <span>CORTE</span>
             </button>
 
             <button
               type="button"
               onClick={onExecuteAuto}
-              className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[13px] rounded-xl shadow-md transition-all uppercase inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="py-2 px-2 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs rounded-lg shadow-sm transition-all uppercase inline-flex items-center justify-center gap-1 cursor-pointer"
               title="Atajo de teclado: Tecla [A]"
             >
-              <Play className="w-4 h-4 fill-current" />
-              <span>AUTO [A]</span>
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>AUTO</span>
             </button>
           </div>
         </div>
