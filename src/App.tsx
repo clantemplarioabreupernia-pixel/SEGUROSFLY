@@ -163,14 +163,21 @@ export default function App() {
     }
     let cancelled = false;
     fetch('/api/auth/status')
-      .then((res) => res.json())
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) throw new Error('STATIC_HOST');
+        return res.json();
+      })
       .then((data) => {
         if (cancelled) return;
         setAuthNeedsSetup(Boolean(data?.needsSetup));
         setAuthChecked(true);
       })
       .catch(() => {
-        if (!cancelled) setAuthChecked(true);
+        if (cancelled) return;
+        const localSaved = localStorage.getItem('segurosfly_local_pass_hash');
+        setAuthNeedsSetup(!localSaved);
+        setAuthChecked(true);
       });
     return () => {
       cancelled = true;
