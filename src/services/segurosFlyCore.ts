@@ -1,10 +1,11 @@
-/**
+﻿/**
  * SegurosFly TV Core Engine Module
  * Real Deterministic Frame Telemetry, Formal Switcher Guard FSM,
  * Cauchy Optical Dispersion Calculator, P33 Gödel Transition Ledger, and SoA Diagnostics.
  */
 
 import { auditInstructionSequence, GodelAuditResult, globalPauliField } from './helixMathRuntime';
+import { SEGUROSFLY_HELIX_MANIFEST } from './helixScriptBridge';
 
 export const AXIOM_FRAME_BUDGET_MS = 16.667; // 60 FPS target budget
 export const WEBER_PERCEPTUAL_THRESHOLD_K = 0.045;
@@ -136,7 +137,7 @@ export class FormalLogicGuard {
   private readonly allowedLayouts = new Set(['full', 'split', 'pip', 'quad']);
   private transitionCount = 0;
   private lastTransition = 'KERN_BOOT -> PGM';
-  private opcodeHistory: string[] = ['KERN_BOOT', 'AUTH_CHECK'];
+  private opcodeHistory: string[] = [...SEGUROSFLY_HELIX_MANIFEST.opcodes];
   private cachedGodelAudit: GodelAuditResult = auditInstructionSequence(this.opcodeHistory);
 
   private pushOpcode(op: string) {
@@ -179,4 +180,5 @@ export class FormalLogicGuard {
 
 export const globalFrameTelemetry = new FrameTelemetryEngine();
 export const globalFormalLogicGuard = new FormalLogicGuard();
+
 
