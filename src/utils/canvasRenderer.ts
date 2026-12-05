@@ -651,7 +651,7 @@ export function renderProgramCanvas(options: RenderOptions) {
     productImg ? 1 : 0,
   ].join('|');
 
-  const sizeKey = `${width}x${height}`;
+  const sizeKey = `${options.stationName || 'PGM'}_${width}x${height}`;
   let cachedOverlay = staticOverlayCache.get(sizeKey);
   if (!cachedOverlay || cachedOverlay.key !== overlaySig) {
     const offCanvas = cachedOverlay?.canvas || document.createElement('canvas');

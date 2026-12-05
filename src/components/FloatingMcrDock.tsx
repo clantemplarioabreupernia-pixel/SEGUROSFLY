@@ -201,7 +201,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
 
         if (pgmSig !== lastPgmSigRef.current) {
           lastPgmSigRef.current = pgmSig;
-          const ctx = pgmCanvasRef.current.getContext('2d', { alpha: false, desynchronized: true });
+          const ctx = pgmCanvasRef.current.getContext('2d', { alpha: false });
           if (ctx) {
             renderProgramCanvas({
               canvas: pgmCanvasRef.current,
@@ -255,7 +255,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
 
         if (pvwSig !== lastPvwSigRef.current) {
           lastPvwSigRef.current = pvwSig;
-          const ctx = pvwCanvasRef.current.getContext('2d', { alpha: false, desynchronized: true });
+          const ctx = pvwCanvasRef.current.getContext('2d', { alpha: false });
           if (ctx) {
             const pvwPreviewLowerThird: LowerThirdConfig =
               pvwSourceId === 'pvw_deck' && pvwQueuedMeta
