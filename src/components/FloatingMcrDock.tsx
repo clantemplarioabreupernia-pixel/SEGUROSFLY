@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useMemo, useState } from 'react';
+﻿import React, { useRef, useEffect, useMemo, useState } from 'react';
 import {
   Volume2,
   VolumeX,
@@ -72,7 +72,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
   sourcesMap,
   lowerThird,
   tickerText,
-  tickerOffset,
+  Math.floor(tickerOffset / 4),
   showBugLogo,
   isPanicMode = false,
   pvwQueuedMeta = null,
@@ -194,14 +194,14 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
           primaryVideo,
           secondaryVideo,
           lowerThird,
-          tickerOffset,
+          Math.floor(tickerOffset / 4),
           showBugLogo,
           isPanicMode,
         });
 
         if (pgmSig !== lastPgmSigRef.current) {
           lastPgmSigRef.current = pgmSig;
-          const ctx = pgmCanvasRef.current.getContext('2d');
+          const ctx = pgmCanvasRef.current.getContext('2d', { alpha: false, desynchronized: true });
           if (ctx) {
             renderProgramCanvas({
               canvas: pgmCanvasRef.current,
@@ -213,7 +213,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
               sourcesMap,
               lowerThird,
               tickerText,
-              tickerOffset,
+              Math.floor(tickerOffset / 4),
               showBugLogo,
               isPanicMode,
               stationName: 'SEGUROSFLY TV',
@@ -248,14 +248,14 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
           primaryVideo: pvwPrimary,
           secondaryVideo: pvwSecondary,
           lowerThird,
-          tickerOffset,
+          Math.floor(tickerOffset / 4),
           showBugLogo,
           isPanicMode: false,
         })}|${pvwQueuedMeta?.title || ''}`;
 
         if (pvwSig !== lastPvwSigRef.current) {
           lastPvwSigRef.current = pvwSig;
-          const ctx = pvwCanvasRef.current.getContext('2d');
+          const ctx = pvwCanvasRef.current.getContext('2d', { alpha: false, desynchronized: true });
           if (ctx) {
             const pvwPreviewLowerThird: LowerThirdConfig =
               pvwSourceId === 'pvw_deck' && pvwQueuedMeta
@@ -280,12 +280,12 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
               sourcesMap,
               lowerThird: pvwPreviewLowerThird,
               tickerText,
-              tickerOffset,
+              Math.floor(tickerOffset / 4),
               showBugLogo,
               stationName: 'PREVIEW',
             });
           }
-          if (cauchyGpuEnabled && cauchyPvwReady && cauchyPvwGlRef.current && cauchyPvwCanvasRef.current) {
+          if (false && cauchyGpuEnabled && cauchyPvwReady && cauchyPvwGlRef.current && cauchyPvwCanvasRef.current) {
             cauchyPvwGlRef.current.renderFrame(
               pvwCanvasRef.current,
               helix.cauchyA,
@@ -319,7 +319,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
     sourcesMap,
     lowerThird,
     tickerText,
-    tickerOffset,
+    Math.floor(tickerOffset / 4),
     showBugLogo,
     isPanicMode,
     pvwQueuedMeta,
@@ -656,5 +656,6 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
     </div>
   );
 };
+
 
 

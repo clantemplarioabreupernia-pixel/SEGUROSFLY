@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+﻿import React, { useState, useEffect, useRef } from 'react';
 import Peer, { MediaConnection, DataConnection } from 'peerjs';
 import { Multiviewer } from './components/Multiviewer';
 import { TBarSwitcher } from './components/TBarSwitcher';
@@ -543,7 +543,7 @@ export default function App() {
 
       // Request next frame only if standby is active
       if (!isPhoneConnected) {
-        requestAnimationFrame(drawStandby);
+        setTimeout(() => requestAnimationFrame(drawStandby), 90);
       }
     };
 
@@ -2691,6 +2691,7 @@ export default function App() {
     </div>
   );
 }
+
 
 
 
