@@ -1,7 +1,1 @@
-﻿{
-  "buildCommand": "npx vite build",
-  "outputDirectory": "dist",
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
-}
+{"buildCommand":"npx vite build","outputDirectory":"dist","rewrites":[{"source":"/(.*)","destination":"/index.html"}]}
