@@ -251,7 +251,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
           tickerOffset,
           showBugLogo,
           isPanicMode: false,
-        })}|${pvwQueuedMeta?.title || ''}`;
+        })}|${pvwQueuedMeta?.title || ''}|${Math.floor((pvwPrimary?.currentTime || 0) * 30)}`;
 
         if (pvwSig !== lastPvwSigRef.current) {
           lastPvwSigRef.current = pvwSig;
