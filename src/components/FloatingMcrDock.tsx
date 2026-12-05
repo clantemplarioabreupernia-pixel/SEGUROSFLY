@@ -1,4 +1,4 @@
-﻿import React, { useRef, useEffect, useMemo, useState } from 'react';
+import React, { useRef, useEffect, useMemo, useState } from 'react';
 import {
   Volume2,
   VolumeX,
@@ -72,7 +72,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
   sourcesMap,
   lowerThird,
   tickerText,
-  Math.floor(tickerOffset / 4),
+  tickerOffset,
   showBugLogo,
   isPanicMode = false,
   pvwQueuedMeta = null,
@@ -194,7 +194,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
           primaryVideo,
           secondaryVideo,
           lowerThird,
-          Math.floor(tickerOffset / 4),
+          tickerOffset,
           showBugLogo,
           isPanicMode,
         });
@@ -213,7 +213,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
               sourcesMap,
               lowerThird,
               tickerText,
-              Math.floor(tickerOffset / 4),
+              tickerOffset,
               showBugLogo,
               isPanicMode,
               stationName: 'SEGUROSFLY TV',
@@ -248,7 +248,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
           primaryVideo: pvwPrimary,
           secondaryVideo: pvwSecondary,
           lowerThird,
-          Math.floor(tickerOffset / 4),
+          tickerOffset,
           showBugLogo,
           isPanicMode: false,
         })}|${pvwQueuedMeta?.title || ''}`;
@@ -280,7 +280,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
               sourcesMap,
               lowerThird: pvwPreviewLowerThird,
               tickerText,
-              Math.floor(tickerOffset / 4),
+              tickerOffset,
               showBugLogo,
               stationName: 'PREVIEW',
             });
@@ -319,7 +319,7 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
     sourcesMap,
     lowerThird,
     tickerText,
-    Math.floor(tickerOffset / 4),
+    tickerOffset,
     showBugLogo,
     isPanicMode,
     pvwQueuedMeta,
