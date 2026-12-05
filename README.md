@@ -13,3 +13,5 @@ Plataforma autónoma de emisión televisiva 24/7 en Full HD (1920×1080 @ 60 FPS
 
 ## Documentación Técnica
 Consulta el archivo [`WHITEPAPER_TECNICO_SEGUROSFLY_TV.md`](./WHITEPAPER_TECNICO_SEGUROSFLY_TV.md) para especificaciones completas de operación, seguridad y arquitectura.
+
+<!-- Deploy trigger -->
