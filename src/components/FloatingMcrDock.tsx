@@ -399,13 +399,13 @@ export const FloatingMcrDock: React.FC<FloatingMcrDockProps> = ({
             ref={pvwCanvasRef}
             width={1280}
             height={720}
-            className={`block w-full h-full object-contain ${cauchyGpuEnabled && cauchyPvwReady ? 'hidden' : ''}`}
+            className="block w-full h-full object-contain"
           />
           <canvas
             ref={cauchyPvwCanvasRef}
             width={1280}
             height={720}
-            className={`block w-full h-full object-contain ${cauchyGpuEnabled && cauchyPvwReady ? '' : 'hidden'}`}
+            className="hidden"
           />
         </div>
       </div>
